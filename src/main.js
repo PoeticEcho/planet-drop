@@ -29,7 +29,8 @@ const app = {
   courseView: null,
   marbles: [],
   state: 'idle',
-  speed: 1,
+  speed: 2,
+  layoutSeed: 0,
   cameraMode: 'top',
   pickMode: 'first',
   pickN: 3,
@@ -65,7 +66,16 @@ function disposeMarble(m) {
   m.obj.mat.dispose(); m.obj.tex.dispose(); m.obj.badgeMat.map.dispose(); m.obj.badgeMat.dispose(); m.obj.halo.material.dispose();
 }
 
-function loadRace() {
+function updateSpeedButton() {
+  const btn = $('btnSpeed');
+  const fast = app.speed === 4;
+  btn.textContent = app.speed + '×';
+  btn.classList.toggle('is-on', fast);
+  btn.setAttribute('aria-pressed', String(fast));
+  btn.title = fast ? '4배속 (빠르게) — 누르면 2배속' : '2배속 (기본) — 누르면 4배속';
+}
+
+function loadRace(opts = {}) {
   clearCountdown();
   clearTimeout(app.modalTimer);
   hideWinner(true);
@@ -73,13 +83,18 @@ function loadRace() {
   for (const m of app.marbles) disposeMarble(m);
   app.marbles = [];
 
-  app.course = buildCourse(app.courseId);
+  // Fresh per-match layout seed (obstacles / gimmicks) unless a test pins one
+  app.layoutSeed = (opts.layoutSeed ?? Math.floor(Math.random() * 0xffffffff)) >>> 0;
+  app.course = buildCourse(app.courseId, { layoutSeed: app.layoutSeed });
   const parsed = parseParticipants(app.nameText);
   let list = parsed.list;
   if (list.length > MAX_PARTICIPANTS) list = list.slice(0, MAX_PARTICIPANTS);
   if (list.length < MIN_PARTICIPANTS) { app.nameText = presetText(9); list = parseParticipants(app.nameText).list; }
 
-  race.loadCourse(app.course, list);
+  // Fresh random spawn seed on every load unless pinned (Fisher-Yates shuffle of spawn slots)
+  const loadOpts = {};
+  if (opts.spawnSeed != null) loadOpts.spawnSeed = opts.spawnSeed;
+  race.loadCourse(app.course, list, loadOpts);
   race.setPick(app.pickMode, Math.min(app.pickN, list.length));
   app.courseView = buildCourseView(scene, app.course, race.world);
 
@@ -95,9 +110,8 @@ function loadRace() {
   for (const m of app.marbles) m.obj.badge.scale.set(badgeScale, badgeScale, 1);
 
   app.state = 'idle';
-  app.speed = 1;
-  $('btnSpeed').classList.remove('is-on');
-  $('btnSpeed').setAttribute('aria-pressed', 'false');
+  app.speed = 2;                 // v2: 2× is the default race speed (toggle → 4×)
+  updateSpeedButton();
   rig.setCourse(app.course);
   rig.snap();
   syncMarbles(0, true);
@@ -212,7 +226,7 @@ function updateStartButton() {
     ico.textContent = '✦'; txt.textContent = '준비…'; clock.textContent = '';
   } else if (s === 'racing') {
     btn.classList.add('is-racing'); btn.disabled = true;
-    ico.textContent = '⏱'; txt.textContent = app.speed === 2 ? '2배속 질주' : '질주 중';
+    ico.textContent = '⏱'; txt.textContent = app.speed === 4 ? '4배속 질주' : '2배속 질주';
     clock.textContent = race.time.toFixed(1) + 's';
   } else {
     btn.classList.remove('is-racing'); btn.disabled = false;
@@ -237,6 +251,8 @@ function clearCountdown() {
 
 function beginRace() {
   if (app.state === 'countdown' || app.state === 'racing') return;
+  // "다시 돌리기" after a finished race: rebuild the course with a fresh layoutSeed + spawn shuffle
+  if (app.state === 'done') loadRace();
   hideWinner(); hideSheet();
   sound.ensure(); sound.click();
   particles.clear();
@@ -276,12 +292,21 @@ function resetRace() {
 }
 
 // ---------------------------------------------------------------- race events
-race.on('impact', (ball, tag, impact, kicked) => {
+race.on('impact', (ball, tag, impact, kicked, bodyId) => {
   sound.blip(tag, impact, ball.idx);
+  if (bodyId != null && app.courseView && (tag === 'bumper' || tag === 'asteroid' || tag === 'bumperDisc')) app.courseView.flash(bodyId);
   if (kicked && app.state === 'racing' && Math.random() < 0.35) {
     const p = ball.body.position;
-    particles.spark([p.x, p.y, p.z], tag === 'bumper' || tag === 'asteroid' ? '#ff8fe0' : '#7fe9ff', 3, 2.6);
+    particles.spark([p.x, p.y, p.z], tag === 'bumper' || tag === 'asteroid' || tag === 'bumperDisc' ? '#ff8fe0' : '#7fe9ff', 3, 2.6);
   }
+});
+
+// Wormhole warp: ring burst + crisp whoosh + sparks at both portals
+race.on('warp', (ball, w) => {
+  sound.warp();
+  if (app.courseView) app.courseView.warpPulse(w);
+  particles.spark(w.entry, w.entryColor || '#ff9de2', 8, 3.4);
+  particles.spark(w.exit, w.exitColor || '#5ee7ff', 10, 4.4);
 });
 
 race.on('finish', (ball) => {
@@ -462,7 +487,10 @@ function frame(now) {
     const lp = leaderPos();
     if (lp) {
       const f = computeFollow(lp);
-      rig.follow = { pos: new THREE.Vector3(f.pos[0], f.pos[1], f.pos[2]), target: new THREE.Vector3(f.target[0], f.target[1], f.target[2]) };
+      const nf = { pos: new THREE.Vector3(f.pos[0], f.pos[1], f.pos[2]), target: new THREE.Vector3(f.target[0], f.target[1], f.target[2]) };
+      // a wormhole teleport (or a huge leader jump) snaps the follow camera cleanly instead of gliding across the map
+      if (rig.follow && rig.follow.pos.distanceTo(nf.pos) > 8) rig.snapFollow();
+      rig.follow = nf;
       rig.setLeader(true);
     } else { rig.follow = null; rig.setLeader(null); }
   } else { rig.follow = null; rig.setLeader(null); }
@@ -507,10 +535,8 @@ function bind() {
     setCamera(b.dataset.cam);
   });
   $('btnSpeed').addEventListener('click', () => {
-    app.speed = app.speed === 1 ? 2 : 1;
-    const on = app.speed === 2;
-    $('btnSpeed').classList.toggle('is-on', on);
-    $('btnSpeed').setAttribute('aria-pressed', String(on));
+    app.speed = app.speed === 2 ? 4 : 2;
+    updateSpeedButton();
     sound.click();
     updateStartButton();
   });
@@ -551,6 +577,7 @@ try {
 } catch (e) { /* ignore */ }
 
 bind();
+updateSpeedButton();
 loadRace();
 onResize();
 requestAnimationFrame((t) => { lastT = t; requestAnimationFrame(frame); });
@@ -565,7 +592,7 @@ window.__planetDrop = {
   setCourse, beginRace, resetRace, setCamera, setPickMode,
   loadRace,
   pause(v) { app.paused = !!v; },
-  applyNames(text) { app.nameText = text; loadRace(); },
+  applyNames(text, opts) { app.nameText = text; loadRace(opts || {}); },
   snapshot() {
     const r = race;
     return {
@@ -578,9 +605,11 @@ window.__planetDrop = {
       active: r.activeCount(),
       stats: r.stats,
       cameraMode: app.cameraMode, speed: app.speed,
+      seed: { layout: r.layoutSeed, spawn: r.spawnSeed },
+      gimmicks: { fields: r.gravityFields.length, wormholes: r.wormholes.length },
       viewport: { w: innerWidth, h: innerHeight },
       scroll: { doc: document.documentElement.scrollHeight, body: document.body.scrollHeight, ih: window.innerHeight },
-      renderer: { soft: stage.soft, calls: renderer.info.render.calls, tris: renderer.info.render.triangles },
+      renderer: { soft: stage.soft, calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geom: renderer.info.memory.geometries, tex: renderer.info.memory.textures },
     };
   },
   // fast-forward the simulation (for screenshots): advance sim to targetTime seconds

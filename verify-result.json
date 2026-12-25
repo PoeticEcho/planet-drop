@@ -3,80 +3,125 @@
   {
    "name": "A1 initial state idle / funnel / 9 participants",
    "ok": true,
-   "detail": "{'state': 'idle', 'course': 'funnel', 'n': 9, 'pickMode': 'first', 'pickN': 3, 'time': 0, 'finished': [], 'active': 0, 'stats': {'impacts': 0, 'boosts': 0, 'stuck': 0, 'rescues': 0, 'maxSpeed': 0, 'oob': 0}, 'cameraMode': 'top', 'speed': 1, 'viewport': {'w': 1280, 'h': 800}, 'scroll': {'doc': 800, 'body': 800, 'ih': 800}, 'renderer': {'soft': True, 'calls': 246, 'tris': 90640}}"
+   "detail": "{'state': 'idle', 'course': 'funnel', 'n': 9, 'pickMode': 'first', 'pickN': 3, 'time': 0, 'finished': [], 'active': 0, 'stats': {'impacts': 0, 'boosts': 0, 'stuck': 0, 'rescues': 0, 'maxSpeed': 0, 'oob': 0, 'teleports': 0, 'fieldTouches': 0, 'maxFieldDwell': 0, 'maxWormPerBall': 0}, 'cameraMode': 'top', 'speed': 2, 'seed': {'layout': 292660595, 'spawn': 335471535}, 'gimmicks': {'fields': 2, 'wormh"
   },
   {
-   "name": "A2 #1-9 are the Solar System planets in order",
+   "name": "A2 default speed is 2× (app.speed==2, button label 2×, title mentions 4×)",
    "ok": true,
-   "detail": "[{'num': 1, 'name': '수성', 'isPlanet': True, 'style': 'mercury', 'h0': 30, 'ring': False, 'swatch': '#b9b4ac', 'texBytes': 131072}, {'num': 2, 'name': '금성', 'isPlanet': True, 'style': 'venus', 'h0': 44, 'ring': False, 'swatch': '#f0c56a', 'texBytes': 131072}, {'num': 3, 'name': '지구', 'isPlanet': True, 'style': 'earth', 'h0': 205, 'ring': False, 'swatch': '#4ea8ff', 'texBytes': 131072}, {'num': 4, '"
+   "detail": "(2, '2×', '2배속 (기본) — 누르면 4배속')"
   },
   {
-   "name": "A3 Saturn & Uranus carry 3D rings",
+   "name": "A3 #1-9 are the Solar System planets in order",
    "ok": true,
-   "detail": "({'num': 6, 'name': '토성', 'isPlanet': True, 'style': 'saturn', 'h0': 45, 'ring': True, 'swatch': '#ffd98a', 'texBytes': 131072}, {'num': 7, 'name': '천왕성', 'isPlanet': True, 'style': 'uranus', 'h0': 184, 'ring': True, 'swatch': '#7fe3ee', 'texBytes': 131072})"
+   "detail": "[{'num': 1, 'name': '수성', 'isPlanet': True, 'style': 'mercury', 'h0': 30, 'ring': False, 'swatch': '#b9b4ac'}, {'num': 2, 'name': '금성', 'isPlanet': True, 'style': 'venus', 'h0': 44, 'ring': False, 'swatch': '#f0c56a'}, {'num': 3, 'name': '지구', 'isPlanet': True, 'style': 'earth', 'h0': 205, 'ring': False, 'swatch': '#4ea8ff'}, {'num': 4, 'name': '화성', 'isPlanet': True, 'style': 'mars', 'h0': 16, 'r"
   },
   {
-   "name": "A4 no page scroll on desktop",
+   "name": "A4 Saturn & Uranus carry 3D rings",
+   "ok": true,
+   "detail": "({'num': 6, 'name': '토성', 'isPlanet': True, 'style': 'saturn', 'h0': 45, 'ring': True, 'swatch': '#ffd98a'}, {'num': 7, 'name': '천왕성', 'isPlanet': True, 'style': 'uranus', 'h0': 184, 'ring': True, 'swatch': '#7fe3ee'})"
+  },
+  {
+   "name": "A5 no page scroll on desktop",
    "ok": true,
    "detail": "{'doc': 800, 'body': 800, 'ih': 800}"
   },
   {
-   "name": "A5 webgl renderer alive (draw calls > 50)",
+   "name": "A6 webgl renderer alive (draw calls > 50)",
    "ok": true,
-   "detail": "{'soft': True, 'calls': 246, 'tris': 90640}"
+   "detail": "{'soft': True, 'calls': 300, 'tris': 110598, 'geom': 180, 'tex': 33}"
   },
   {
-   "name": "A6 Start button enters countdown",
+   "name": "A7 ball fairness: all 9 balls share identical physics (sphere r=0.3, mass 1, material, damping)",
+   "ok": true,
+   "detail": "{'ok': True, 'n': 9, 'radius': 0.3, 'mass': 1, 'ld': 0.01, 'ad': 0.25}"
+  },
+  {
+   "name": "A8 random layout: 4 loads produce 4 different layoutSeeds",
+   "ok": true,
+   "detail": "[292660595, 2987091723, 3229467179, 3658332109]"
+  },
+  {
+   "name": "A9 random spawn shuffle: 4 loads produce 4 different idle spawn arrangements",
+   "ok": true,
+   "detail": "[['-4.031,8.029,0', '-0.7,8.029,-3.969'], ['-0.7,8.029,-3.969', '-3.088,8.029,-2.591'], ['2.335,8.029,-3.285', '-3.088,8.029,-2.591'], ['-3.088,8.029,-2.591', '3.787,8.029,1.379']]"
+  },
+  {
+   "name": "A10 per-match layout variation: gimmick positions/speeds differ across loads",
+   "ok": true,
+   "detail": "[8, 8, 8, 8]"
+  },
+  {
+   "name": "A11 every load has gravityField≥2 (attract+repel) and wormhole pairs; view builds them",
+   "ok": true,
+   "detail": "[(2, 2, ['attract', 'repel'], 1), (2, 2, ['attract', 'repel'], 1), (2, 2, ['attract', 'repel'], 1), (2, 2, ['attract', 'repel'], 1)]"
+  },
+  {
+   "name": "A12 pinned layoutSeed/spawnSeed reproduces the exact same match (seed 12345/777)",
+   "ok": true,
+   "detail": "(12345, 777)"
+  },
+  {
+   "name": "A13 scene rebuild disposes cleanly (geometry/texture counts stay bounded after rebuilds)",
+   "ok": true,
+   "detail": "({'soft': True, 'calls': 300, 'tris': 110598, 'geom': 180, 'tex': 33}, {'soft': True, 'calls': 300, 'tris': 110598, 'geom': 180, 'tex': 33})"
+  },
+  {
+   "name": "A14 Start button enters countdown",
    "ok": true,
    "detail": "countdown"
   },
   {
-   "name": "A7 countdown finishes → racing (real loop)",
+   "name": "A15 countdown finishes → racing (real loop)",
    "ok": true,
    "detail": ""
   },
   {
-   "name": "A8 live leaderboard shows top3 + bottom3",
+   "name": "A16 live leaderboard shows top3 + bottom3",
    "ok": true,
    "detail": "{'top': 3, 'bottom': 3, 'names': ['수성', '금성', '지구', '천왕성', '해왕성', '명왕성'], 'meta': '남은 9', 'title': '실시간 순위'}"
   },
   {
-   "name": "A9 board meta shows 남은 count",
+   "name": "A17 board meta shows 남은 count",
    "ok": true,
    "detail": "남은 9"
   },
   {
-   "name": "A10 funnel mid-race: balls inside course, none finished yet, no oob",
+   "name": "A18 funnel mid-race: balls inside course, none finished yet, no oob",
    "ok": true,
-   "detail": "{'impacts': 56, 'boosts': 0, 'stuck': 0, 'rescues': 0, 'maxSpeed': 4.868289282191639, 'oob': 0}"
+   "detail": "{'impacts': 40, 'boosts': 0, 'stuck': 0, 'rescues': 0, 'maxSpeed': 4.899985359810181, 'oob': 0, 'teleports': 0, 'fieldTouches': 2, 'maxFieldDwell': 1.0333327054977417, 'maxWormPerBall': 0}"
   },
   {
-   "name": "A11 race completes in real time (first finisher recorded)",
+   "name": "A19 race completes in real time (first finisher recorded)",
    "ok": true,
-   "detail": "[{'num': 8, 'name': '해왕성', 'rank': 1, 't': 45.39}]"
+   "detail": "[{'num': 9, 'name': '명왕성', 'rank': 1, 't': 45.68}]"
   },
   {
-   "name": "A12 winner modal shows the 1st finisher",
+   "name": "A20 winner modal shows the 1st finisher",
    "ok": true,
-   "detail": "('해왕성', '🏆 1등 당첨')"
+   "detail": "('명왕성', '🏆 1등 당첨')"
   },
   {
-   "name": "A13 winner portrait rendered (data URL image)",
-   "ok": true,
-   "detail": ""
-  },
-  {
-   "name": "A14 다시 돌리기 restarts the race",
+   "name": "A21 winner portrait rendered (data URL image)",
    "ok": true,
    "detail": ""
   },
   {
-   "name": "A15 reset returns to idle with fresh layout",
+   "name": "A22 다시 돌리기 restarts racing with a NEW layoutSeed + new spawn shuffle",
+   "ok": true,
+   "detail": "(3908396598, 1866273864)"
+  },
+  {
+   "name": "A23 다시 돌리기 keeps default 2× speed",
    "ok": true,
    "detail": ""
   },
   {
-   "name": "A16 desktop errs: 0 console / 0 page / 0 failed / 0 external",
+   "name": "A24 reset returns to idle with fresh layout",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "A25 desktop errs: 0 console / 0 page / 0 failed / 0 external",
    "ok": true,
    "detail": "{'console': [], 'page': [], 'failed': [], 'external': [], 'requests': 3}"
   },
@@ -98,7 +143,7 @@
   {
    "name": "B4 #1-9 still planets, #10-15 are generated space marbles (distinct hues/styles)",
    "ok": true,
-   "detail": "[{'num': 10, 'name': '마블 10', 'isPlanet': False, 'style': 'nebula', 'h0': 140.1, 'ring': False, 'swatch': 'hsla(320.08000000000015,78%,60%,1)', 'texBytes': 32768}, {'num': 11, 'name': '마블 11', 'isPlanet': False, 'style': 'comet', 'h0': 277.6, 'ring': False, 'swatch': 'hsla(80.58800000000019,78%,60%,1)', 'texBytes': 32768}, {'num': 12, 'name': '마블 12', 'isPlanet': False, 'style': 'exoplanet', 'h0':"
+   "detail": "[{'num': 10, 'name': '마블 10', 'isPlanet': False, 'style': 'nebula', 'h0': 140.1, 'ring': False, 'swatch': 'hsla(320.08000000000015,78%,60%,1)'}, {'num': 11, 'name': '마블 11', 'isPlanet': False, 'style': 'comet', 'h0': 277.6, 'ring': False, 'swatch': 'hsla(80.58800000000019,78%,60%,1)'}, {'num': 12, 'name': '마블 12', 'isPlanet': False, 'style': 'exoplanet', 'h0': 55.1, 'ring': False, 'swatch': 'hsla("
   },
   {
    "name": "B5 idle roster lists 15명",
@@ -108,12 +153,12 @@
   {
    "name": "B6 15-ball funnel mid-race live",
    "ok": true,
-   "detail": "{'impacts': 79, 'boosts': 0, 'stuck': 0, 'rescues': 0, 'maxSpeed': 5.508509829602062, 'oob': 0}"
+   "detail": "{'impacts': 54, 'boosts': 0, 'stuck': 0, 'rescues': 0, 'maxSpeed': 4.942508486425844, 'oob': 0, 'teleports': 0, 'fieldTouches': 3, 'maxFieldDwell': 0.7333329916000366, 'maxWormPerBall': 0}"
   },
   {
    "name": "B7 15-ball funnel run finishes all (no timeout, no oob)",
    "ok": true,
-   "detail": "('done', 15, {'impacts': 1724, 'boosts': 0, 'stuck': 63, 'rescues': 2, 'maxSpeed': 15, 'oob': 0})"
+   "detail": "('done', 15, {'impacts': 1933, 'boosts': 0, 'stuck': 105, 'rescues': 11, 'maxSpeed': 15, 'oob': 0, 'teleports': 0, 'fieldTouches': 20, 'maxFieldDwell': 1.7916653156280518, 'maxWormPerBall': 0})"
   },
   {
    "name": "B8 finish order is a permutation of 1..15",
@@ -121,19 +166,34 @@
    "detail": ""
   },
   {
+   "name": "B9 random layout + gimmicks active in the 15-ball run (field touches > 0)",
+   "ok": true,
+   "detail": "{'impacts': 1933, 'boosts': 0, 'stuck': 105, 'rescues': 11, 'maxSpeed': 15, 'oob': 0, 'teleports': 0, 'fieldTouches': 20, 'maxFieldDwell': 1.7916653156280518, 'maxWormPerBall': 0}"
+  },
+  {
    "name": "C-pinball1 course switch → idle on pinball",
    "ok": true,
    "detail": "('pinball', 'idle')"
   },
   {
-   "name": "C-pinball2 mid-race snapshot sane",
+   "name": "C-pinball1b v2 gimmicks present: gravityField 2, wormhole ≥2, bladeSpinner ≥1, sweeper ≥1, bumperDisc ≥1",
    "ok": true,
-   "detail": "{'impacts': 53, 'boosts': 0, 'stuck': 0, 'rescues': 0, 'maxSpeed': 7.180743133981208, 'oob': 0}"
+   "detail": "{'board': 1, 'rail': 8, 'funnelWall': 4, 'peg': 25, 'asteroid': 8, 'island': 4, 'bladeSpinner': 2, 'spinner': 6, 'bumperDisc': 3, 'sweeper': 1, 'boostPad': 5, 'glassWall': 1, 'ramp': 6, 'bumper': 6, 'gravityField': 2, 'wormhole': 4, 'hidden': 104, 'funnelShell': 1, 'rimRing': 1, 'throatRing': 1, 'throatGlow': 1, 'rimWall': 24, 'portal': 1}"
   },
   {
-   "name": "C-pinball3 all 9 finish, no timeout/oob, ~1min run (< 100s)",
+   "name": "C-pinball1c fields are one attract + one repel; view gimmick meshes built",
    "ok": true,
-   "detail": "('done', 9, 72.69, {'impacts': 937, 'boosts': 0, 'stuck': 113, 'rescues': 11, 'maxSpeed': 14, 'oob': 0})"
+   "detail": "(['attract', 'repel'], {'board': 1, 'rail': 8, 'funnelWall': 4, 'peg': 25, 'asteroid': 8, 'island': 4, 'bladeSpinner': 2, 'spinner': 6, 'bumperDisc': 3, 'sweeper': 1, 'boostPad': 5, 'glassWall': 1, 'ramp': 6, 'bumper': 6, 'gravityField': 2, 'wormhole': 4, 'funnelShell': 1, 'rimRing': 1, 'throatRing': 1, 'throatGlow': 1, 'rimWall': 24, 'portal': 1})"
+  },
+  {
+   "name": "C-pinball2 mid-race snapshot sane",
+   "ok": true,
+   "detail": "{'impacts': 47, 'boosts': 0, 'stuck': 0, 'rescues': 0, 'maxSpeed': 13.833864927089936, 'oob': 0, 'teleports': 0, 'fieldTouches': 3, 'maxFieldDwell': 0.6583330631256104, 'maxWormPerBall': 0}"
+  },
+  {
+   "name": "C-pinball3 all 9 finish, no timeout/oob, ~1min run (45–110s)",
+   "ok": true,
+   "detail": "('done', 9, 62.36, {'impacts': 829, 'boosts': 0, 'stuck': 107, 'rescues': 11, 'maxSpeed': 14, 'oob': 0, 'teleports': 3, 'fieldTouches': 18, 'maxFieldDwell': 11.524909973144531, 'maxWormPerBall': 1})"
   },
   {
    "name": "C-pinball4 winner modal appears",
@@ -146,19 +206,89 @@
    "detail": "('slalom', 'idle')"
   },
   {
-   "name": "C-slalom2 mid-race snapshot sane",
+   "name": "C-slalom1b v2 gimmicks present: gravityField 2, wormhole ≥2, bladeSpinner ≥1, sweeper ≥1, bumperDisc ≥1",
    "ok": true,
-   "detail": "{'impacts': 108, 'boosts': 0, 'stuck': 3, 'rescues': 0, 'maxSpeed': 9.606331015029854, 'oob': 0}"
+   "detail": "{'ramp': 14, 'railEdge': 32, 'boostStrip': 14, 'spinner': 7, 'island': 7, 'peg': 7, 'bladeSpinner': 2, 'sweeper': 2, 'bumperDisc': 1, 'gravityField': 2, 'wormhole': 4, 'hidden': 96, 'funnelShell': 1, 'rimRing': 1, 'throatRing': 1, 'throatGlow': 1, 'portal': 1, 'glassWall': 4}"
   },
   {
-   "name": "C-slalom3 all 9 finish, no timeout/oob, ~1min run (< 100s)",
+   "name": "C-slalom1c fields are one attract + one repel; view gimmick meshes built",
    "ok": true,
-   "detail": "('done', 9, 65.73, {'impacts': 695, 'boosts': 0, 'stuck': 34, 'rescues': 0, 'maxSpeed': 9.606331015029854, 'oob': 0})"
+   "detail": "(['attract', 'repel'], {'ramp': 14, 'railEdge': 32, 'boostStrip': 14, 'spinner': 7, 'island': 7, 'peg': 7, 'bladeSpinner': 2, 'sweeper': 2, 'bumperDisc': 1, 'gravityField': 2, 'wormhole': 4, 'funnelShell': 1, 'rimRing': 1, 'throatRing': 1, 'throatGlow': 1, 'portal': 1, 'glassWall': 4})"
+  },
+  {
+   "name": "C-slalom2 mid-race snapshot sane",
+   "ok": true,
+   "detail": "{'impacts': 131, 'boosts': 0, 'stuck': 4, 'rescues': 0, 'maxSpeed': 6.5658711316877705, 'oob': 0, 'teleports': 2, 'fieldTouches': 10, 'maxFieldDwell': 4.258354187011719, 'maxWormPerBall': 1}"
+  },
+  {
+   "name": "C-slalom3 all 9 finish, no timeout/oob, ~1min run (45–110s)",
+   "ok": true,
+   "detail": "('done', 9, 57.62, {'impacts': 728, 'boosts': 0, 'stuck': 46, 'rescues': 0, 'maxSpeed': 7.1566327382927035, 'oob': 0, 'teleports': 9, 'fieldTouches': 19, 'maxFieldDwell': 4.258354187011719, 'maxWormPerBall': 2})"
   },
   {
    "name": "C-slalom4 winner modal appears",
    "ok": true,
    "detail": ""
+  },
+  {
+   "name": "C2-funnel1 30 marbles built (9 planets + 21 distinct generated)",
+   "ok": true,
+   "detail": "30"
+  },
+  {
+   "name": "C2-funnel2 30/30 finish, no timeout, oob ≤ 1, no wormhole loop (maxWorm ≤ 3)",
+   "ok": true,
+   "detail": "('done', 30, 66.27, {'impacts': 4436, 'boosts': 0, 'stuck': 208, 'rescues': 32, 'maxSpeed': 15, 'oob': 0, 'teleports': 19, 'fieldTouches': 40, 'maxFieldDwell': 3.9083571434020996, 'maxWormPerBall': 1})"
+  },
+  {
+   "name": "C2-pinball1 30 marbles built (9 planets + 21 distinct generated)",
+   "ok": true,
+   "detail": "30"
+  },
+  {
+   "name": "C2-pinball2 30/30 finish, no timeout, oob ≤ 1, no wormhole loop (maxWorm ≤ 3)",
+   "ok": true,
+   "detail": "('done', 30, 70.95, {'impacts': 3813, 'boosts': 0, 'stuck': 427, 'rescues': 59, 'maxSpeed': 14, 'oob': 0, 'teleports': 22, 'fieldTouches': 62, 'maxFieldDwell': 9.108280181884766, 'maxWormPerBall': 1})"
+  },
+  {
+   "name": "C2-slalom1 30 marbles built (9 planets + 21 distinct generated)",
+   "ok": true,
+   "detail": "30"
+  },
+  {
+   "name": "C2-slalom2 30/30 finish, no timeout, oob ≤ 1, no wormhole loop (maxWorm ≤ 3)",
+   "ok": true,
+   "detail": "('done', 30, 74.01, {'impacts': 3633, 'boosts': 0, 'stuck': 249, 'rescues': 15, 'maxSpeed': 15, 'oob': 1, 'teleports': 27, 'fieldTouches': 68, 'maxFieldDwell': 6.258323669433594, 'maxWormPerBall': 2})"
+  },
+  {
+   "name": "C3-funnel1 100 marbles built",
+   "ok": true,
+   "detail": "100"
+  },
+  {
+   "name": "C3-funnel2 100/100 finish, oob ≤ 3 (auto-rescued), wormhole loop capped",
+   "ok": true,
+   "detail": "('done', 100, 97.85, {'impacts': 30188, 'boosts': 0, 'stuck': 1346, 'rescues': 145, 'maxSpeed': 15, 'oob': 0, 'teleports': 25, 'fieldTouches': 167, 'maxFieldDwell': 4.21668815612793, 'maxWormPerBall': 1})"
+  },
+  {
+   "name": "C3-pinball1 100 marbles built",
+   "ok": true,
+   "detail": "100"
+  },
+  {
+   "name": "C3-pinball2 100/100 finish, oob ≤ 3 (auto-rescued), wormhole loop capped",
+   "ok": true,
+   "detail": "('done', 100, 87.58, {'impacts': 21764, 'boosts': 0, 'stuck': 1950, 'rescues': 298, 'maxSpeed': 14, 'oob': 0, 'teleports': 65, 'fieldTouches': 240, 'maxFieldDwell': 11.187429428100586, 'maxWormPerBall': 1})"
+  },
+  {
+   "name": "C3-slalom1 100 marbles built",
+   "ok": true,
+   "detail": "100"
+  },
+  {
+   "name": "C3-slalom2 100/100 finish, oob ≤ 3 (auto-rescued), wormhole loop capped",
+   "ok": true,
+   "detail": "('done', 100, 85.08, {'impacts': 18650, 'boosts': 0, 'stuck': 1128, 'rescues': 82, 'maxSpeed': 15, 'oob': 1, 'teleports': 62, 'fieldTouches': 183, 'maxFieldDwell': 8.966631889343262, 'maxWormPerBall': 2})"
   },
   {
    "name": "D1 mode chip shows 꼴찌 뽑기",
@@ -168,7 +298,7 @@
   {
    "name": "D2 꼴찌 뽑기: all 9 finish and the LAST finisher wins",
    "ok": true,
-   "detail": "('지구', '지구', '🐢 꼴찌 당첨')"
+   "detail": "('해왕성', '해왕성', '🐢 꼴찌 당첨')"
   },
   {
    "name": "D3 mode chip shows 선착순 3명",
@@ -178,112 +308,172 @@
   {
    "name": "D4 선착순 3명: exactly 3 finishers, modal lists them in order",
    "ok": true,
-   "detail": "([{'num': 3, 'name': '지구', 'rank': 1, 't': 46.77}, {'num': 2, 'name': '금성', 'rank': 2, 't': 49.52}, {'num': 6, 'name': '토성', 'rank': 3, 't': 53.06}], ['지구', '금성', '토성'], 3)"
+   "detail": "([{'num': 7, 'name': '천왕성', 'rank': 1, 't': 42.8}, {'num': 9, 'name': '명왕성', 'rank': 2, 't': 44.36}, {'num': 3, 'name': '지구', 'rank': 3, 't': 44.63}], ['천왕성', '명왕성', '지구'], 3)"
   },
   {
-   "name": "D5 follow camera active and framing the leader (camera within 12 units)",
-   "ok": true,
-   "detail": "{'mode': 'follow', 'cam': [2.01, -1.51, 11.45], 'leader': [2.01, -7.25, 4.9], 'dist': 8.71}"
-  },
-  {
-   "name": "D6 orbit drag rotates the camera (mouse)",
-   "ok": true,
-   "detail": "(0.029999999999999992, -1.1689979999999993)"
-  },
-  {
-   "name": "D7 camera mode switch back to 전체",
+   "name": "D5 default speed 2× after reset",
    "ok": true,
    "detail": ""
   },
   {
-   "name": "D8 2× toggle on",
+   "name": "D6 2× fixed sub-stepping: 10 frames of 1/60s advance 0.333s of sim (4 × 1/120 steps per frame)",
+   "ok": true,
+   "detail": "{'dSim': 0.333, 'lastSteps': 4}"
+  },
+  {
+   "name": "D7 toggle → 4× (label 4×, pressed, gold highlight)",
+   "ok": true,
+   "detail": "(4, '4×')"
+  },
+  {
+   "name": "D8 4× fixed sub-stepping: 10 frames advance 0.667s of sim (8 × 1/120 steps per frame, no tunnelling)",
+   "ok": true,
+   "detail": "{'dSim': 0.667, 'lastSteps': 8}"
+  },
+  {
+   "name": "D9 toggle back → 2× (label 2×, not pressed)",
    "ok": true,
    "detail": ""
   },
   {
-   "name": "D9 2× speed advances the clock faster than real time",
+   "name": "D10 4× live loop: sim clock runs faster than real time and ≥1.5× the 2× rate",
    "ok": true,
-   "detail": "(0.35000000000000026, 3.3416666666666575)"
+   "detail": "{'delta2_1.5s': 0.6, 'delta4_1.5s': 1.925}"
   },
   {
-   "name": "D10 2× toggle off",
+   "name": "D11 physics stays stable through the speed toggles (no new oob)",
+   "ok": true,
+   "detail": "(0, 0)"
+  },
+  {
+   "name": "D12 sound toggle off",
    "ok": true,
    "detail": ""
   },
   {
-   "name": "D11 sound toggle off",
+   "name": "D13 follow camera active and framing the leader (camera within 12 units)",
+   "ok": true,
+   "detail": "{'mode': 'follow', 'cam': [0.55, -0.78, 10.98], 'leader': [0.55, -6.53, 4.43], 'dist': 8.71}"
+  },
+  {
+   "name": "D14 orbit drag rotates the camera (mouse)",
+   "ok": true,
+   "detail": "(0.009000000000000001, -1.188)"
+  },
+  {
+   "name": "D15 camera mode switch back to 전체",
    "ok": true,
    "detail": ""
   },
   {
-   "name": "D12 desktop errs across all scenarios: 0 console / 0 page / 0 failed / 0 external",
+   "name": "H-funnel1 fairness: all 9 balls identical physics",
+   "ok": true,
+   "detail": "{'ok': True, 'n': 9, 'radius': 0.3, 'mass': 1, 'ld': 0.01, 'ad': 0.25}"
+  },
+  {
+   "name": "H-funnel2 wormhole entry → paired exit teleport with controlled exit velocity + cooldown",
+   "ok": true,
+   "detail": "{'tele': 1, 'dist': 0.04, 'exitR': 0.46, 'worm': 1, 'cooldown': 1.39, 'speed': 3.31, 'warpFrom': 1}"
+  },
+  {
+   "name": "H-funnel3 gravity field (attract) pulls then releases — parked ball escapes (force fades by 2s)",
+   "ok": true,
+   "detail": "{'touches': 8, 'maxDwell': 0.8, 'moved': 6.64, 'state': 'racing', 'dwellEnd': 2, 'mode': 'attract'}"
+  },
+  {
+   "name": "H-funnel4 follow camera exposes snapFollow for wormhole jumps",
+   "ok": true,
+   "detail": "{'hasSnapFollow': True}"
+  },
+  {
+   "name": "H-pinball1 fairness: all 9 balls identical physics",
+   "ok": true,
+   "detail": "{'ok': True, 'n': 9, 'radius': 0.3, 'mass': 1, 'ld': 0.01, 'ad': 0.25}"
+  },
+  {
+   "name": "H-pinball2 wormhole entry → paired exit teleport with controlled exit velocity + cooldown",
+   "ok": true,
+   "detail": "{'tele': 1, 'dist': 0.01, 'exitR': 0.46, 'worm': 1, 'cooldown': 1.34, 'speed': 2.77, 'warpFrom': 2}"
+  },
+  {
+   "name": "H-pinball3 gravity field (attract) pulls then releases — parked ball escapes (force fades by 2s)",
+   "ok": true,
+   "detail": "{'touches': 8, 'maxDwell': 1.6, 'moved': 6.85, 'state': 'racing', 'dwellEnd': 2, 'mode': 'attract'}"
+  },
+  {
+   "name": "H-pinball4 follow camera exposes snapFollow for wormhole jumps",
+   "ok": true,
+   "detail": "{'hasSnapFollow': True}"
+  },
+  {
+   "name": "H-slalom1 fairness: all 9 balls identical physics",
+   "ok": true,
+   "detail": "{'ok': True, 'n': 9, 'radius': 0.3, 'mass': 1, 'ld': 0.01, 'ad': 0.25}"
+  },
+  {
+   "name": "H-slalom2 wormhole entry → paired exit teleport with controlled exit velocity + cooldown",
+   "ok": true,
+   "detail": "{'tele': 1, 'dist': 0.07, 'exitR': 0.46, 'worm': 1, 'cooldown': 1.34, 'speed': 2.82, 'warpFrom': 2}"
+  },
+  {
+   "name": "H-slalom3 gravity field (attract) pulls then releases — parked ball escapes (force fades by 2s)",
+   "ok": true,
+   "detail": "{'touches': 1, 'maxDwell': 5, 'moved': 1.45, 'state': 'racing', 'dwellEnd': 2, 'mode': 'attract'}"
+  },
+  {
+   "name": "H-slalom4 follow camera exposes snapFollow for wormhole jumps",
+   "ok": true,
+   "detail": "{'hasSnapFollow': True}"
+  },
+  {
+   "name": "H5 errs after stress/probes: 0 console / 0 page / 0 failed / 0 external",
    "ok": true,
    "detail": "{'console': [], 'page': [], 'failed': [], 'external': [], 'requests': 3}"
   },
   {
-   "name": "C2-funnel1 30 marbles built (9 planets + 21 distinct generated)",
+   "name": "G-funnel1 20s into the run: racing, oob 0",
    "ok": true,
-   "detail": "30"
+   "detail": "('racing', {'impacts': 483, 'boosts': 0, 'stuck': 12, 'rescues': 1, 'maxSpeed': 15, 'oob': 0, 'teleports': 1, 'fieldTouches': 10, 'maxFieldDwell': 2.1583337783813477, 'maxWormPerBall': 1})"
   },
   {
-   "name": "C2-funnel2 30/30 finish, no timeout, oob ≤ 1",
+   "name": "G-funnel2 full 9-planet run ~1 minute: first 18-75s, last 45-100s",
    "ok": true,
-   "detail": "('done', 30, 63.39, {'impacts': 4754, 'boosts': 0, 'stuck': 191, 'rescues': 7, 'maxSpeed': 15, 'oob': 0})"
+   "detail": "('done', [34.85, 47.81], [62.48, 65.3])"
   },
   {
-   "name": "C2-pinball1 30 marbles built (9 planets + 21 distinct generated)",
+   "name": "G-pinball1 20s into the run: racing, oob 0",
    "ok": true,
-   "detail": "30"
+   "detail": "('racing', {'impacts': 567, 'boosts': 0, 'stuck': 41, 'rescues': 9, 'maxSpeed': 14, 'oob': 0, 'teleports': 7, 'fieldTouches': 23, 'maxFieldDwell': 11.783239364624023, 'maxWormPerBall': 1})"
   },
   {
-   "name": "C2-pinball2 30/30 finish, no timeout, oob ≤ 1",
+   "name": "G-pinball2 full 9-planet run ~1 minute: first 18-75s, last 45-100s",
    "ok": true,
-   "detail": "('done', 30, 84.91, {'impacts': 5527, 'boosts': 0, 'stuck': 509, 'rescues': 68, 'maxSpeed': 14, 'oob': 0})"
+   "detail": "('done', [33.43, 34.25], [51.14, 74.42])"
   },
   {
-   "name": "C2-slalom1 30 marbles built (9 planets + 21 distinct generated)",
+   "name": "G-slalom1 20s into the run: racing, oob 0",
    "ok": true,
-   "detail": "30"
+   "detail": "('racing', {'impacts': 246, 'boosts': 0, 'stuck': 13, 'rescues': 0, 'maxSpeed': 7.557216976361308, 'oob': 0, 'teleports': 2, 'fieldTouches': 10, 'maxFieldDwell': 4.316686630249023, 'maxWormPerBall': 1})"
   },
   {
-   "name": "C2-slalom2 30/30 finish, no timeout, oob ≤ 1",
+   "name": "G-slalom2 full 9-planet run ~1 minute: first 18-75s, last 45-100s",
    "ok": true,
-   "detail": "('done', 30, 74.58, {'impacts': 3385, 'boosts': 0, 'stuck': 200, 'rescues': 4, 'maxSpeed': 13.064072698874362, 'oob': 0})"
+   "detail": "('done', [39.07, 45.53], [58.45, 61.04])"
   },
   {
-   "name": "C3-funnel1 100 marbles built",
+   "name": "G-errs zero",
    "ok": true,
-   "detail": "100"
-  },
-  {
-   "name": "C3-funnel2 100/100 finish, oob ≤ 6 (auto-rescued)",
-   "ok": true,
-   "detail": "('done', 100, 93.11, {'impacts': 31114, 'boosts': 0, 'stuck': 1355, 'rescues': 138, 'maxSpeed': 15, 'oob': 2})"
-  },
-  {
-   "name": "C3-pinball1 100 marbles built",
-   "ok": true,
-   "detail": "100"
-  },
-  {
-   "name": "C3-pinball2 100/100 finish, oob ≤ 6 (auto-rescued)",
-   "ok": true,
-   "detail": "('done', 100, 105.83, {'impacts': 28226, 'boosts': 0, 'stuck': 2252, 'rescues': 353, 'maxSpeed': 14, 'oob': 4})"
-  },
-  {
-   "name": "C3-slalom1 100 marbles built",
-   "ok": true,
-   "detail": "100"
-  },
-  {
-   "name": "C3-slalom2 100/100 finish, oob ≤ 6 (auto-rescued)",
-   "ok": true,
-   "detail": "('done', 100, 93.58, {'impacts': 19586, 'boosts': 0, 'stuck': 1231, 'rescues': 90, 'maxSpeed': 15, 'oob': 0})"
+   "detail": "{'console': [], 'page': [], 'failed': [], 'external': [], 'requests': 3}"
   },
   {
    "name": "E-384x832 zero outer scroll",
    "ok": true,
    "detail": "{'doc': 832, 'body': 832, 'ih': 832, 'iw': 384, 'appH': 832, 'appScroll': 832, 'dock': 102, 'top': 46}"
+  },
+  {
+   "name": "E-384x832 default 2× on mobile (label 2× fits dock)",
+   "ok": true,
+   "detail": ""
   },
   {
    "name": "E-384x832 setup sheet fits within viewport (no page scroll)",
@@ -298,7 +488,7 @@
   {
    "name": "E-384x832 winner modal fits and no page scroll",
    "ok": true,
-   "detail": "{'doc': 832, 'ih': 832, 'card': {'x': 48.5, 'y': 265.32501220703125, 'width': 287, 'height': 321.02996826171875, 'top': 265.32501220703125, 'right': 335.5, 'bottom': 586.35498046875, 'left': 48.5}}"
+   "detail": "{'doc': 832, 'ih': 832, 'card': {'x': 39.73109436035156, 'y': 253.2110137939453, 'width': 304.537841796875, 'height': 340.6473388671875, 'top': 253.2110137939453, 'right': 344.26893615722656, 'bottom': 593.8583526611328, 'left': 39.73109436035156}}"
   },
   {
    "name": "E-384x832 mobile errs zero",
@@ -311,9 +501,14 @@
    "detail": "{'doc': 640, 'body': 640, 'ih': 640, 'iw': 360, 'appH': 640, 'appScroll': 640, 'dock': 102, 'top': 46}"
   },
   {
+   "name": "E-360x640 default 2× on mobile (label 2× fits dock)",
+   "ok": true,
+   "detail": ""
+  },
+  {
    "name": "E-360x640 setup sheet fits within viewport (no page scroll)",
    "ok": true,
-   "detail": "{'doc': 640, 'ih': 640, 'sheetH': 353.5000305175781}"
+   "detail": "{'doc': 640, 'ih': 640, 'sheetH': 353.5}"
   },
   {
    "name": "E-360x640 mid-race still zero outer scroll",
@@ -323,7 +518,7 @@
   {
    "name": "E-360x640 winner modal fits and no page scroll",
    "ok": true,
-   "detail": "{'doc': 640, 'ih': 640, 'card': {'x': 37.29962158203125, 'y': 157.20706176757812, 'width': 285.4007568359375, 'height': 340.65362548828125, 'top': 157.20706176757812, 'right': 322.70037841796875, 'bottom': 497.8606872558594, 'left': 37.29962158203125}}"
+   "detail": "{'doc': 640, 'ih': 640, 'card': {'x': 45.52000427246094, 'y': 169.3249969482422, 'width': 268.9599609375, 'height': 321.02996826171875, 'top': 169.3249969482422, 'right': 314.47996520996094, 'bottom': 490.35496520996094, 'left': 45.52000427246094}}"
   },
   {
    "name": "E-360x640 mobile errs zero",
@@ -334,6 +529,11 @@
    "name": "E-412x915 zero outer scroll",
    "ok": true,
    "detail": "{'doc': 915, 'body': 915, 'ih': 915, 'iw': 412, 'appH': 915, 'appScroll': 915, 'dock': 102, 'top': 46}"
+  },
+  {
+   "name": "E-412x915 default 2× on mobile (label 2× fits dock)",
+   "ok": true,
+   "detail": ""
   },
   {
    "name": "E-412x915 setup sheet fits within viewport (no page scroll)",
@@ -356,41 +556,6 @@
    "detail": "{'console': [], 'page': [], 'failed': [], 'external': [], 'requests': 3}"
   },
   {
-   "name": "G-funnel1 20s into the run: racing, oob 0",
-   "ok": true,
-   "detail": "('racing', {'impacts': 530, 'boosts': 0, 'stuck': 16, 'rescues': 2, 'maxSpeed': 15, 'oob': 0})"
-  },
-  {
-   "name": "G-funnel2 full 9-planet run ~1 minute: first 40-70s, last 50-95s",
-   "ok": true,
-   "detail": "('done', [45.55, 46.82], [56.45, 57.11])"
-  },
-  {
-   "name": "G-pinball1 20s into the run: racing, oob 0",
-   "ok": true,
-   "detail": "('racing', {'impacts': 510, 'boosts': 0, 'stuck': 34, 'rescues': 3, 'maxSpeed': 14, 'oob': 0})"
-  },
-  {
-   "name": "G-pinball2 full 9-planet run ~1 minute: first 40-70s, last 50-95s",
-   "ok": true,
-   "detail": "('done', [50.79, 53.65], [63.93, 65.79])"
-  },
-  {
-   "name": "G-slalom1 20s into the run: racing, oob 0",
-   "ok": true,
-   "detail": "('racing', {'impacts': 241, 'boosts': 0, 'stuck': 12, 'rescues': 0, 'maxSpeed': 6.859441846175011, 'oob': 0})"
-  },
-  {
-   "name": "G-slalom2 full 9-planet run ~1 minute: first 40-70s, last 50-95s",
-   "ok": true,
-   "detail": "('done', [47.07, 49.63], [63.53, 65.29])"
-  },
-  {
-   "name": "G-errs zero",
-   "ok": true,
-   "detail": "{'console': [], 'page': [], 'failed': [], 'external': [], 'requests': 3}"
-  },
-  {
    "name": "F1 mobile slalom runs (state racing, zero outer scroll)",
    "ok": true,
    "detail": ""
@@ -404,37 +569,49 @@
  "errors": [],
  "shots": [
   "downloads/planet-drop-funnel-9.png",
-  "scripts/../verify-out/desktop-funnel-midrace.png",
-  "scripts/../verify-out/desktop-winner-modal.png",
-  "scripts/../verify-out/desktop-setup-sheet.png",
+  "verify-out/desktop-funnel-midrace.png",
+  "verify-out/desktop-winner-modal.png",
+  "verify-out/desktop-setup-sheet.png",
   "downloads/planet-drop-15-marbles.png",
-  "scripts/../verify-out/desktop-15-winner.png",
+  "verify-out/desktop-15-winner.png",
   "downloads/planet-drop-pinball.png",
-  "scripts/../verify-out/desktop-slalom-midrace.png",
-  "scripts/../verify-out/desktop-topn-modal.png",
-  "scripts/../verify-out/desktop-follow-cam.png",
-  "scripts/../verify-out/desktop-orbit-cam.png",
-  "downloads/planet-drop-mobile-384x832.png",
-  "scripts/../verify-out/mobile-384x832-setup-sheet.png",
-  "scripts/../verify-out/mobile-384x832-racing.png",
-  "scripts/../verify-out/mobile-384x832-winner.png",
-  "scripts/../verify-out/mobile-360x640-idle.png",
-  "scripts/../verify-out/mobile-360x640-racing.png",
-  "scripts/../verify-out/mobile-412x915-idle.png",
-  "scripts/../verify-out/mobile-412x915-racing.png",
-  "downloads/planet-drop-1min-funnel.png",
-  "downloads/planet-drop-1min-pinball.png",
-  "downloads/planet-drop-1min-slalom.png",
-  "scripts/../verify-out/mobile-360x640-slalom.png"
+  "verify-out/desktop-slalom-midrace.png",
+  "verify-out/desktop-topn-modal.png",
+  "verify-out/desktop-follow-cam.png",
+  "verify-out/desktop-orbit-cam.png",
+  "downloads/planet-drop-v2-funnel.png",
+  "downloads/planet-drop-v2-pinball.png",
+  "downloads/planet-drop-v2-slalom.png",
+  "downloads/planet-drop-v2-mobile-384x832.png",
+  "verify-out/mobile-384x832-setup-sheet.png",
+  "verify-out/mobile-384x832-racing.png",
+  "verify-out/mobile-384x832-winner.png",
+  "verify-out/mobile-360x640-idle.png",
+  "verify-out/mobile-360x640-racing.png",
+  "verify-out/mobile-412x915-idle.png",
+  "verify-out/mobile-412x915-racing.png",
+  "verify-out/mobile-360x640-slalom.png"
  ],
  "notes": [
+  {
+   "memory_after_rebuild": {
+    "geom": [
+     180,
+     180
+    ],
+    "tex": [
+     33,
+     33
+    ]
+   }
+  },
   {
    "desktop_requests": 3
   }
  ],
  "summary": {
-  "total": 80,
-  "passed": 80,
+  "total": 113,
+  "passed": 113,
   "failed": 0
  }
 }

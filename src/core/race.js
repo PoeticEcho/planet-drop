@@ -28,10 +28,16 @@ export class Race {
     this.pickN = 3;
     this.result = null;
     this.kinematics = [];
+    this.oscillators = [];
+    this.gravityFields = [];
+    this.wormholes = [];
     this.maxSpeed = 16;
     this.stuckTimer = 0;
     this.runSeed = 1;
-    this.stats = { impacts: 0, boosts: 0, stuck: 0, rescues: 0, maxSpeed: 0, oob: 0 };
+    this.layoutSeed = 0;
+    this.spawnSeed = 0;
+    this.motionClock = 0;
+    this.stats = { impacts: 0, boosts: 0, stuck: 0, rescues: 0, maxSpeed: 0, oob: 0, teleports: 0, fieldTouches: 0, maxFieldDwell: 0, maxWormPerBall: 0 };
     this.bodyTags = new Map();
   }
 
@@ -51,13 +57,21 @@ export class Race {
     this.courseId = course.id;
     this.participants = participants.map((p) => ({ name: p.name, weight: p.weight ?? 1 }));
     this.maxSpeed = course.maxSpeed ?? 16;
-    this.stats = { impacts: 0, boosts: 0, stuck: 0, rescues: 0, maxSpeed: 0, oob: 0 };
+    this.stats = { impacts: 0, boosts: 0, stuck: 0, rescues: 0, maxSpeed: 0, oob: 0, teleports: 0, fieldTouches: 0, maxFieldDwell: 0, maxWormPerBall: 0 };
     this.result = null;
     this.finishOrder = [];
     this.time = 0;
     this.accum = 0;
     this.state = 'idle';
     this.kinematics = [];
+    this.oscillators = [];
+    // Fresh random spawn seed on every load / reset unless the caller pins one (tests).
+    this.spawnSeed = (opts.spawnSeed ?? Math.floor(Math.random() * 0xffffffff)) >>> 0;
+    this.layoutSeed = (course.layoutSeed ?? opts.layoutSeed ?? 0) >>> 0;
+    this.gravityFields = (course.gravityFields || []).map((f) => ({
+      ...f, pos: f.pos.slice(), planeNormal: f.planeNormal ? f.planeNormal.slice() : null,
+    }));
+    this.wormholes = (course.wormholes || []).map((w) => ({ ...w, entry: w.entry.slice(), exit: w.exit.slice(), exitVel: w.exitVel.slice() }));
     this.bodyTags = new Map();
     this.ballByBodyId = new Map();
 
@@ -105,10 +119,13 @@ export class Race {
         type: s.motion ? C.Body.KINEMATIC : C.Body.STATIC,
         material: mats[s.phys?.mat ?? 'surface'],
       });
-      const shape = this._makeShape(s);
-      const off = s.shapePos ? new C.Vec3(...s.shapePos) : new C.Vec3(0, 0, 0);
-      const sq = s.shapeQuat ? quatToCannon(s.shapeQuat, new C.Quaternion()) : new C.Quaternion();
-      body.addShape(shape, off, sq);
+      const shapeList = s.shapes && s.shapes.length ? s.shapes : [s];
+      for (const sh of shapeList) {
+        const shape = this._makeShape(sh);
+        const off = sh.shapePos ? new C.Vec3(...sh.shapePos) : new C.Vec3(0, 0, 0);
+        const sq = sh.shapeQuat ? quatToCannon(sh.shapeQuat, new C.Quaternion()) : new C.Quaternion();
+        body.addShape(shape, off, sq);
+      }
       body.position.set(s.pos[0], s.pos[1], s.pos[2]);
       if (s.quat) quatToCannon(s.quat, body.quaternion);
       body.userData = {
@@ -127,15 +144,25 @@ export class Race {
           body.linearDamping = 0;
           body.angularDamping = 0;
           this.kinematics.push({ body, axis: [ax[0] / len, ax[1] / len, ax[2] / len], speed: m.speed });
+        } else if (m.type === 'oscillate') {
+          const ax = m.axis || [1, 0, 0];
+          const len = Math.hypot(ax[0], ax[1], ax[2]) || 1;
+          body.linearDamping = 0;
+          body.angularDamping = 0;
+          this.oscillators.push({
+            body, base: [s.pos[0], s.pos[1], s.pos[2]],
+            axis: [ax[0] / len, ax[1] / len, ax[2] / len],
+            amp: m.amp ?? 0.6, freq: m.freq ?? 1.3, phase: m.phase ?? 0,
+          });
         }
       }
       if (!s.motion) body.updateMassProperties();
       world.addBody(body);
     }
+    this._updateOscillators();
 
     // ---- balls
     const n = this.participants.length;
-    const idleRng = makeRng((hash32(course.id) ^ (n * 2654435761)) >>> 0);
     const sphere = new C.Sphere(BALL_R);
     this.balls = [];
     for (let i = 0; i < n; i++) {
@@ -167,6 +194,9 @@ export class Race {
         kickCooldown: 0,
         lastPos: [0, 0, 0],
         impactSpeed: 0,
+        wormCooldown: 0,
+        wormCount: 0,
+        fieldDwell: new Float32Array(this.gravityFields.length),
       };
       body.addEventListener('collide', (ev) => this._onBallCollide(ball, ev));
       this.balls.push(ball);
@@ -174,8 +204,8 @@ export class Race {
       world.addBody(body);
     }
 
-    // place idle (asleep) at spawn positions
-    const poseRng = makeRng((hash32(course.id) ^ (n * 2654435761)) >>> 0);
+    // place idle (asleep) at shuffled spawn positions (fresh random shuffle every load)
+    const poseRng = makeRng((this.spawnSeed ^ hash32(course.id) ^ (n * 2654435761)) >>> 0);
     for (let i = 0; i < n; i++) {
       const s = course.spawn(i, n, this.balls[i].weight, poseRng, true);
       const b = this.balls[i];
@@ -220,7 +250,7 @@ export class Race {
     this.finishOrder = [];
     this.result = null;
     this.stuckTimer = 0;
-    this.stats = { impacts: 0, boosts: 0, stuck: 0, rescues: 0, maxSpeed: 0, oob: 0 };
+    this.stats = { impacts: 0, boosts: 0, stuck: 0, rescues: 0, maxSpeed: 0, oob: 0, teleports: 0, fieldTouches: 0, maxFieldDwell: 0, maxWormPerBall: 0 };
     this.speedFactor = 1;
     for (const b of this.balls) {
       const s = this.course.spawn(b.idx, this.balls.length, b.weight, rng, false);
@@ -235,6 +265,9 @@ export class Race {
       b.lastProgress = 0;
       b.lastImpactTime = -1;
       b.bumperHits = 0;
+      b.wormCooldown = 0;
+      b.wormCount = 0;
+      if (b.fieldDwell) b.fieldDwell.fill(0);
       const body = b.body;
       if (!this.world.bodies.includes(body)) this.world.addBody(body);
       body.position.set(s.pos[0], s.pos[1], s.pos[2]);
@@ -254,10 +287,11 @@ export class Race {
   }
 
   // ---------------------------------------------------------------- stepping
-  // In idle we only advance the kinematic spinners so the scene stays alive.
+  // In idle we only advance the kinematic spinners / oscillators so the scene stays alive.
   advanceIdle(dt) {
-    if (!this.kinematics.length) return;
+    if (!this.kinematics.length && !this.oscillators.length) return;
     const d = Math.min(dt, 0.05);
+    this.motionClock += d;
     for (const k of this.kinematics) {
       const dq = qAxisAngle(k.axis[0], k.axis[1], k.axis[2], k.speed * d);
       const q = k.body.quaternion;
@@ -265,13 +299,125 @@ export class Race {
       const out = qMul(dq, cur);
       q.set(out[0], out[1], out[2], out[3]);
     }
+    this._updateOscillators();
+  }
+
+  _updateOscillators() {
+    const t = this.motionClock;
+    for (const o of this.oscillators) {
+      const ph = o.freq * t + o.phase;
+      const s = Math.sin(ph), c = Math.cos(ph);
+      const body = o.body;
+      const px = o.base[0] + o.axis[0] * o.amp * s;
+      const py = o.base[1] + o.axis[1] * o.amp * s;
+      const pz = o.base[2] + o.axis[2] * o.amp * s;
+      body.position.set(px, py, pz);
+      body.previousPosition.set(px, py, pz);
+      body.interpolatedPosition.set(px, py, pz);
+      const vs = o.amp * o.freq * c;
+      body.velocity.set(o.axis[0] * vs, o.axis[1] * vs, o.axis[2] * vs);
+      body.aabbNeedsUpdate = true;
+    }
+  }
+
+  // Gravity fields: smooth-falloff attract / repel acceleration with a strict speed cap and a
+  // per-ball dwell timer that fades the force to zero after `dwellEnd` seconds — no traps.
+  _applyGravityFields(ball, h) {
+    const fields = this.gravityFields;
+    if (!fields || !fields.length) return;
+    const p = ball.body.position;
+    const v = ball.body.velocity;
+    const dwell = ball.fieldDwell;
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      const dx = p.x - f.pos[0], dy = p.y - f.pos[1], dz = p.z - f.pos[2];
+      let fx = dx, fy = dy, fz = dz;
+      if (f.planeNormal) {
+        const n = f.planeNormal;
+        const dn = dx * n[0] + dy * n[1] + dz * n[2];
+        if (Math.abs(dn) > f.thickness) {
+          if (dwell[i] > 0) dwell[i] = Math.max(0, dwell[i] - h * 2.5);
+          continue;
+        }
+        fx -= dn * n[0]; fy -= dn * n[1]; fz -= dn * n[2];
+      }
+      const d2 = fx * fx + fy * fy + fz * fz;
+      const R = f.radius;
+      if (d2 >= R * R) {
+        if (dwell[i] > 0) dwell[i] = Math.max(0, dwell[i] - h * 2.5);
+        continue;
+      }
+      const d = Math.sqrt(d2);
+      if (dwell[i] === 0) this.stats.fieldTouches++;
+      dwell[i] += h;
+      if (dwell[i] > this.stats.maxFieldDwell) this.stats.maxFieldDwell = dwell[i];
+      // dwell safety: force melts away after dwelling too long so balls can never get pinned
+      let dwellFade = 1;
+      if (dwell[i] > f.dwellStart) {
+        dwellFade = clamp(1 - (dwell[i] - f.dwellStart) / Math.max(0.05, f.dwellEnd - f.dwellStart), 0, 1);
+      }
+      if (dwellFade <= 0) continue;
+      const u = clamp(d / R, 0, 1);
+      const edge = 1 - u * u;
+      let fall = edge * edge;                    // smooth falloff to zero at the rim
+      if (f.mode === 'attract' && d < R * 0.3) fall *= (d / (R * 0.3)) * (d / (R * 0.3)); // soft core (passes over center)
+      const a = Math.min(f.accel, 6.5) * fall * dwellFade;
+      if (a < 0.02) continue;
+      const inv = 1 / Math.max(d, 1e-3);
+      const dir = f.mode === 'attract' ? -1 : 1;
+      // cap the field-driven radial speed (natural gravity is untouched)
+      const vr = (v.x * fx + v.y * fy + v.z * fz) * inv * dir;
+      if (vr > f.maxRadial) continue;
+      let ax = fx * inv * a * dir, ay = fy * inv * a * dir, az = fz * inv * a * dir;
+      if (f.planeNormal) {
+        const n = f.planeNormal;
+        const an = ax * n[0] + ay * n[1] + az * n[2];
+        ax -= an * n[0]; ay -= an * n[1]; az -= an * n[2];
+      }
+      v.x += ax * h; v.y += ay * h; v.z += az * h;
+    }
+  }
+
+  // Wormhole pairs: entering the entry sphere teleports the ball to the paired exit portal.
+  _applyWormholes(ball, h) {
+    if (ball.wormCooldown > 0) { ball.wormCooldown = Math.max(0, ball.wormCooldown - h); return; }
+    const list = this.wormholes;
+    if (!list || !list.length) return;
+    const p = ball.body.position;
+    const v = ball.body.velocity;
+    for (let i = 0; i < list.length; i++) {
+      const w = list[i];
+      const dx = p.x - w.entry[0], dy = p.y - w.entry[1], dz = p.z - w.entry[2];
+      if (dx * dx + dy * dy + dz * dz > w.entryR * w.entryR) continue;
+      const rng = this.rng || Math.random;
+      const ex = w.exit[0] + (rng() - 0.5) * 0.1;
+      const ey = w.exit[1];
+      const ez = w.exit[2] + (rng() - 0.5) * 0.1;
+      const ev = w.exitVel;
+      p.set(ex, ey, ez);
+      ball.body.previousPosition.set(ex, ey, ez);
+      ball.body.interpolatedPosition.set(ex, ey, ez);
+      v.set(ev[0] + (rng() - 0.5) * 0.5, ev[1] + (rng() - 0.5) * 0.2, ev[2] + (rng() - 0.5) * 0.5);
+      ball.body.angularVelocity.set(0, 0, 0);
+      ball.body.force.set(0, 0, 0);
+      ball.body.torque.set(0, 0, 0);
+      ball.body.aabbNeedsUpdate = true;
+      ball.wormCooldown = w.cooldown ?? 1.35;
+      ball.wormCount = (ball.wormCount || 0) + 1;
+      if (ball.wormCount > this.stats.maxWormPerBall) this.stats.maxWormPerBall = ball.wormCount;
+      ball.lastCheck.set(ex, ey, ez);
+      ball.stall = 0;
+      this.stats.teleports++;
+      this._emit('warp', ball, w);
+      return;
+    }
   }
 
   advance(dt, speed = 1) {
     if (this.state === 'racing') {
       this.accum += Math.min(dt, 0.1) * speed;
       let steps = 0;
-      const maxSteps = 12 + Math.ceil(speed * 10);
+      const maxSteps = 16 + Math.ceil(speed * 16);
       while (this.accum >= FIXED_STEP && steps < maxSteps && this.state === 'racing') {
         this._step(FIXED_STEP);
         this.accum -= FIXED_STEP;
@@ -287,6 +433,8 @@ export class Race {
   _step(h) {
     const course = this.course;
     this.time += h;
+    this.motionClock += h;
+    this._updateOscillators();
     const balls = this.balls;
 
     for (let i = 0; i < balls.length; i++) {
@@ -295,6 +443,7 @@ export class Race {
       const body = b.body;
       if (b.kickCooldown > 0) b.kickCooldown -= h;
       course.forces(b, h, this);
+      this._applyGravityFields(b, h);
       // clamp runaway speed
       const v = body.velocity;
       let sp2 = v.x * v.x + v.y * v.y + v.z * v.z;
@@ -308,6 +457,13 @@ export class Race {
     }
 
     this.world.step(h);
+
+    // wormhole teleports (post-integration, before finish/bounds checks)
+    for (let i = 0; i < balls.length; i++) {
+      const b = balls[i];
+      if (!b.active) continue;
+      this._applyWormholes(b, h);
+    }
 
     // finish / bounds / stall checks
     const end = this.time > (course.maxTime ?? 80);
@@ -419,7 +575,7 @@ export class Race {
     }
     if (impact > 0.9 && this.time - (ball.lastImpactTime ?? -1) > 0.05) {
       ball.lastImpactTime = this.time;
-      this._emit('impact', ball, tag, impact, kick > 0);
+      this._emit('impact', ball, tag, impact, kick > 0, other.id);
     }
   }
 

@@ -594,6 +594,34 @@ export function makeChevronTexture(color) {
   return t;
 }
 
+// Gravity field disc: glowing translucent disc + concentric rings (procedural, per polarity colour)
+export function makeFieldTexture(color) {
+  const s = 256; const c = cv(s, s), ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  g.addColorStop(0, hexA(color, 0.05));
+  g.addColorStop(0.2, hexA(color, 0.22));
+  g.addColorStop(0.55, hexA(color, 0.4));
+  g.addColorStop(0.82, hexA(color, 0.26));
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
+  ctx.strokeStyle = hexA(color, 0.95);
+  for (const [rr, lw] of [[0.3, 4], [0.55, 6], [0.8, 3]]) {
+    ctx.lineWidth = lw; ctx.beginPath(); ctx.arc(s / 2, s / 2, s * 0.5 * rr, 0, Math.PI * 2); ctx.stroke();
+  }
+  // radial spokes
+  ctx.lineWidth = 2; ctx.globalAlpha = 0.5;
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(s / 2 + Math.cos(a) * s * 0.28, s / 2 + Math.sin(a) * s * 0.28);
+    ctx.lineTo(s / 2 + Math.cos(a) * s * 0.46, s / 2 + Math.sin(a) * s * 0.46);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 export function makePortalTexture(color) {
   const s = 256; const c = cv(s, s), ctx = c.getContext('2d');
   const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);

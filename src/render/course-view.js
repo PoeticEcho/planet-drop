@@ -1,4 +1,7 @@
 // Turns a course description (solids) into Three.js meshes and keeps kinematic parts in sync.
+// v2: renders gravity fields (pulsing concentric rings), wormhole portals (3D swirling rings),
+// tri/quad-blade windmills, oscillating sweeper blocks, glowing bumper discs with hit flashes,
+// and wormhole warp ring bursts. Rebuilt cleanly per match (dispose frees geometries/materials/textures).
 import * as THREE from 'three';
 import * as T from './textures.js';
 
@@ -9,8 +12,10 @@ export function buildCourseView(scene, course, world) {
   const root = new THREE.Group();
   scene.add(root);
   const kin = [];      // kinematic holders driven by physics bodies
-  const anim = [];     // animated textures
+  const anim = [];     // animated textures / pulses
   const glowMats = {};
+  const flashMap = new Map();
+  const warpBursts = [];
   const glowBase = T.makeGlowTexture('rgba(255,255,255,0.95)', 'rgba(255,255,255,0.4)');
 
   const glowSprite = (color, scale, opacity = 0.55) => {
@@ -45,6 +50,7 @@ export function buildCourseView(scene, course, world) {
   const chevTexCache = {};
   const portalTexCache = {};
   const rockTexCache = {};
+  const fieldTexCache = {};
 
   for (const s of course.solids) {
     const st = s.style || {};
@@ -54,6 +60,7 @@ export function buildCourseView(scene, course, world) {
     const sp = s.pos || [0, 0, 0];
     holder.position.set(sp[0], sp[1], sp[2]);
     if (s.quat) holder.quaternion.copy(Q4(s.quat));
+    holder.userData.gimmick = k;
     root.add(holder);
 
     const inner = (st.kind === 'spinner' || st.kind === 'bumper' || st.kind === 'peg') ? holder : holder;
@@ -153,6 +160,106 @@ export function buildCourseView(scene, course, world) {
         child.add(beam);
         break;
       }
+      case 'gravityField': {
+        // pulsing concentric rings + glowing translucent disc in the local XY plane (normal = local +Z)
+        const R = st.radius || 1.6;
+        const col = st.color || (st.polarity === 'attract' ? '#a78bfa' : '#4dffd2');
+        if (!fieldTexCache[col]) fieldTexCache[col] = T.makeFieldTexture(col);
+        const discMat = new THREE.MeshBasicMaterial({ map: fieldTexCache[col], transparent: true, opacity: 0.62, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+        const disc = new THREE.Mesh(new THREE.CircleGeometry(R, 48), discMat);
+        child.add(disc);
+        // faint sphere-ish halo so the field reads in 3D from oblique angles
+        const haloMat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.07, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+        const halo = new THREE.Mesh(new THREE.SphereGeometry(R * 0.9, 20, 14), haloMat);
+        halo.scale.set(1, 1, 0.45);
+        child.add(halo);
+        const rings = [];
+        for (let i = 0; i < 3; i++) {
+          const rm = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.022, 8, 64), rm);
+          child.add(ring);
+          rings.push(ring);
+        }
+        const gl = glowSprite(col, R * 2.2, 0.32);
+        gl.position.z += 0.05;
+        child.add(gl);
+        anim.push({ kind: 'field', rings, disc, halo, sprite: gl, R, polarity: st.polarity, phase: st.phase || 0 });
+        break;
+      }
+      case 'wormhole': {
+        // 3D swirling wormhole portal ring (entry / exit), paired by colour
+        const R = st.radius || 0.5;
+        const col = st.color || '#ff5fd2';
+        const ringMat = new THREE.MeshBasicMaterial({ color: col, toneMapped: false });
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(R, R * 0.17, 12, 48), ringMat);
+        child.add(ring);
+        const ring2Mat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+        const ring2 = new THREE.Mesh(new THREE.TorusGeometry(R * 0.62, R * 0.06, 8, 40), ring2Mat);
+        ring2.position.z += 0.02;
+        child.add(ring2);
+        if (!portalTexCache[col]) portalTexCache[col] = T.makePortalTexture(col);
+        const swirlMat = new THREE.MeshBasicMaterial({ map: portalTexCache[col], transparent: true, opacity: 0.98, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+        const swirl = new THREE.Mesh(new THREE.PlaneGeometry(R * 3.0, R * 3.0), swirlMat);
+        swirl.position.z -= 0.02;
+        child.add(swirl);
+        anim.push({ rotate: st.role === 'entry' ? 2.4 : -2.4, mesh: swirl });
+        anim.push({ kind: 'wormPulse', ring, ring2, phase: st.phase || 0, R });
+        const gl = glowSprite(col, R * 7.5, 0.5);
+        gl.position.z += 0.06;
+        child.add(gl);
+        const beam = glowSprite(col, R * 9, 0.2);
+        beam.scale.set(R * 3.4, R * 11, 1);
+        beam.position.z += 0.04;
+        child.add(beam);
+        break;
+      }
+      case 'bladeSpinner': {
+        // windmill: one box per arm from s.shapes (local XY plane, spin about local +Z)
+        const col = st.color || '#ffd166';
+        const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.1, roughness: 0.3, metalness: 0.25, toneMapped: false });
+        for (const sh of (s.shapes || [])) {
+          const arm = new THREE.Group();
+          if (sh.shapePos) arm.position.set(sh.shapePos[0], sh.shapePos[1], sh.shapePos[2]);
+          if (sh.shapeQuat) arm.quaternion.copy(Q4(sh.shapeQuat));
+          const geo = new THREE.BoxGeometry(sh.half[0] * 2, sh.half[1] * 2, sh.half[2] * 2);
+          arm.add(new THREE.Mesh(geo, mat));
+          addEdges(arm, geo, '#ffffff', 0.8);
+          child.add(arm);
+        }
+        // hub
+        const hub = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10), new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: col, emissiveIntensity: 1.2, toneMapped: false }));
+        child.add(hub);
+        const gl = glowSprite(col, Math.max(0.9, (st.half || 0.7) * 3.2), 0.34);
+        child.add(gl);
+        break;
+      }
+      case 'sweeper': {
+        const col = st.color || '#ff9de2';
+        const geo = new THREE.BoxGeometry(s.half[0] * 2, s.half[1] * 2, s.half[2] * 2);
+        const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color('#0a1230').lerp(new THREE.Color(col), 0.4), emissive: new THREE.Color(col), emissiveIntensity: 0.7, roughness: 0.35, metalness: 0.4 });
+        child.add(new THREE.Mesh(geo, mat));
+        addEdges(child, geo, col, 0.95);
+        const gl = glowSprite(col, Math.max(s.half[0], s.half[2]) * 3.4, 0.36);
+        child.add(gl);
+        break;
+      }
+      case 'bumperDisc': {
+        const col = st.color || '#ffd166';
+        const r = st.r || 0.4, h = st.h || 0.44;
+        const geo = new THREE.CylinderGeometry(r * 0.9, r, h, 24);
+        const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.85, roughness: 0.28, metalness: 0.25, toneMapped: false });
+        const mesh = new THREE.Mesh(geo, mat);
+        child.add(mesh);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(r * 0.94, 0.055, 8, 40), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85, toneMapped: false }));
+        ring.rotation.x = Math.PI / 2; ring.position.y = h / 2 - 0.02;
+        child.add(ring);
+        const gl = glowSprite(col, r * 4.8, 0.55);
+        child.add(gl);
+        anim.push({ pulse: true, sprite: gl, base: r * 4.8, phase: sp[0] + sp[2] });
+        const bd = bodyOf(s);
+        if (bd) flashMap.set(bd.id, { sprite: gl, base: r * 4.8, t: 0 });
+        break;
+      }
       case 'board': {
         const geo = new THREE.BoxGeometry(s.half[0] * 2, s.half[1] * 2, s.half[2] * 2);
         const mat = new THREE.MeshStandardMaterial({ map: boardTex, emissiveMap: boardTex, emissive: 0xffffff, emissiveIntensity: 0.35, roughness: 0.55, metalness: 0.3, color: 0x9fb4e6 });
@@ -189,7 +296,7 @@ export function buildCourseView(scene, course, world) {
         break;
       }
       case 'peg': {
-        const geo = new THREE.CylinderGeometry(s.half ? 0.1 : (st.r || 0.3) * 0.8, st.r || 0.3, st.h || 1, 18);
+        const geo = new THREE.CylinderGeometry(st.half ? 0.1 : (st.r || 0.3) * 0.8, st.r || 0.3, st.h || 1, 18);
         const col = st.color || '#5ee7ff';
         const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.0, roughness: 0.3, metalness: 0.2, toneMapped: false });
         const mesh = new THREE.Mesh(geo, mat);
@@ -205,8 +312,11 @@ export function buildCourseView(scene, course, world) {
         const col = st.color || '#ff5fd2';
         const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.72, roughness: 0.3, metalness: 0.2 });
         child.add(new THREE.Mesh(geo, mat));
-        child.add(glowSprite(col, (st.r || 0.4) * 4.6, 0.6));
-        anim.push({ pulse: true, sprite: child.children[child.children.length - 1], base: (st.r || 0.4) * 4.6, phase: ((sp[0] || 0) + (sp[2] || 0)) });
+        const gl = glowSprite(col, (st.r || 0.4) * 4.6, 0.6);
+        child.add(gl);
+        anim.push({ pulse: true, sprite: gl, base: (st.r || 0.4) * 4.6, phase: ((sp[0] || 0) + (sp[2] || 0)) });
+        const bd = bodyOf(s);
+        if (bd) flashMap.set(bd.id, { sprite: gl, base: (st.r || 0.4) * 4.6, t: 0 });
         break;
       }
       case 'asteroid': {
@@ -217,6 +327,8 @@ export function buildCourseView(scene, course, world) {
         child.add(new THREE.Mesh(geo, mat));
         const gl = glowSprite('#a78bfa', (st.r || 0.7) * 3.0, 0.22);
         child.add(gl);
+        const bd = bodyOf(s);
+        if (bd) flashMap.set(bd.id, { sprite: gl, base: (st.r || 0.7) * 3.0, t: 0 });
         break;
       }
       case 'spinner': {
@@ -264,6 +376,7 @@ export function buildCourseView(scene, course, world) {
     }
   }
 
+  const _zeroQ = new THREE.Quaternion();
   return {
     root,
     update(dt, t) {
@@ -272,6 +385,27 @@ export function buildCourseView(scene, course, world) {
         k.holder.quaternion.set(k.body.quaternion.x, k.body.quaternion.y, k.body.quaternion.z, k.body.quaternion.w);
       }
       for (const a of anim) {
+        if (a.kind === 'field') {
+          // pulsing concentric rings: attract rings converge inward, repel rings expand outward
+          for (let i = 0; i < a.rings.length; i++) {
+            const p = ((t * 0.42 + i / a.rings.length + a.phase * 0.11) % 1 + 1) % 1;
+            const u = a.polarity === 'attract' ? 1.05 - p * 0.85 : 0.2 + p * 0.85;
+            a.rings[i].scale.setScalar(Math.max(0.05, a.R * u));
+            a.rings[i].material.opacity = 0.85 * Math.sin(p * Math.PI);
+          }
+          a.disc.material.opacity = 0.52 + 0.14 * Math.sin(t * 2.4 + a.phase);
+          a.disc.rotation.z += dt * (a.polarity === 'attract' ? 0.55 : -0.55);
+          a.halo.material.opacity = 0.05 + 0.04 * Math.sin(t * 2.0 + a.phase);
+          const sc = a.R * 2.2 * (1 + 0.14 * Math.sin(t * 3.1 + a.phase));
+          a.sprite.scale.setScalar(sc);
+          continue;
+        }
+        if (a.kind === 'wormPulse') {
+          const s = 1 + 0.1 * Math.sin(t * 4.2 + a.phase);
+          a.ring.scale.setScalar(s);
+          a.ring2.scale.setScalar(2 - s);
+          continue;
+        }
         if (a.tex) {
           if (a.ax) a.tex.offset.x = (a.tex.offset.x + a.ax * dt) % 1;
           if (a.ay) a.tex.offset.y = (a.tex.offset.y + a.ay * dt) % 1;
@@ -282,12 +416,69 @@ export function buildCourseView(scene, course, world) {
           a.sprite.scale.setScalar(s);
         }
       }
+      // hit flashes on bumpers / asteroids / bumper discs
+      for (const f of flashMap.values()) {
+        if (f.t > 0) {
+          f.t = Math.max(0, f.t - dt * 3.6);
+          f.sprite.scale.setScalar(f.base * (1 + 0.9 * f.t));
+        }
+      }
+      // wormhole warp ring bursts (expand + fade)
+      for (let i = warpBursts.length - 1; i >= 0; i--) {
+        const b = warpBursts[i];
+        b.life -= dt;
+        if (b.life <= 0) {
+          root.remove(b.mesh);
+          b.mesh.geometry.dispose(); b.mat.dispose();
+          warpBursts.splice(i, 1);
+          continue;
+        }
+        const u = 1 - b.life / b.maxLife;
+        b.mesh.scale.setScalar(b.from + (b.to - b.from) * u);
+        b.mat.opacity = 0.95 * (1 - u) * (1 - u);
+      }
+    },
+    // brief flash/pulse on a physics body hit (bumper disc / bumper / asteroid)
+    flash(bodyId) {
+      const f = flashMap.get(bodyId);
+      if (f) f.t = 1;
+    },
+    // ring burst at both ends of a wormhole when a marble warps through
+    warpPulse(w) {
+      const ends = [
+        [w.entry, w.entryQuat, w.entryColor],
+        [w.exit, w.exitQuat, w.exitColor],
+      ];
+      for (const [pos, quat, color] of ends) {
+        const mat = new THREE.MeshBasicMaterial({ color: color || '#5ee7ff', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+        const mesh = new THREE.Mesh(new THREE.TorusGeometry(1, 0.075, 8, 44), mat);
+        mesh.position.set(pos[0], pos[1], pos[2]);
+        if (quat) mesh.quaternion.copy(Q4(quat)); else mesh.quaternion.copy(_zeroQ);
+        mesh.scale.setScalar(0.4);
+        root.add(mesh);
+        warpBursts.push({ mesh, mat, life: 0.55, maxLife: 0.55, from: 0.4, to: 2.3 });
+      }
     },
     dispose() {
       scene.remove(root);
       root.traverse((o) => {
         if (o.geometry) o.geometry.dispose();
+        if (o.material) {
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          for (const m of mats) {
+            if (m.map) m.map.dispose();
+            if (m.emissiveMap && m.emissiveMap !== m.map) m.emissiveMap.dispose();
+            m.dispose();
+          }
+        }
       });
+      for (const b of warpBursts) { root.remove(b.mesh); b.mesh.geometry.dispose(); b.mat.dispose(); }
+      warpBursts.length = 0;
+      glowBase.dispose(); funnelTex.dispose(); boardTex.dispose(); throatTex.dispose();
+      for (const t of Object.values(chevTexCache)) t.dispose();
+      for (const t of Object.values(portalTexCache)) t.dispose();
+      for (const t of Object.values(rockTexCache)) t.dispose();
+      for (const t of Object.values(fieldTexCache)) t.dispose();
     },
   };
 }

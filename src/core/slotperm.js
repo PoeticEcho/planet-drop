@@ -1,7 +1,7 @@
-// Random start-slot assignment per run: every marble gets an equal chance at any spawn slot.
-// In idle (preview) the identity order is used so the layout stays stable.
+// Random start-slot assignment: every marble gets an equal chance at any spawn slot.
+// Fisher-Yates shuffle with the per-load RNG — applies to BOTH the idle preview positions
+// (fresh random shuffle on every load / reset) and the race start positions.
 export function slotOrder(course, i, n, rng, idle) {
-  if (idle) return i;
   if (course._permRng !== rng || course._permN !== n) {
     const perm = new Array(n);
     for (let k = 0; k < n; k++) perm[k] = k;
@@ -13,5 +13,5 @@ export function slotOrder(course, i, n, rng, idle) {
     course._permRng = rng;
     course._permN = n;
   }
-  return course._perm[i];
+  return course._perm[i % n];
 }

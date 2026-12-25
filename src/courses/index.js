@@ -1,5 +1,6 @@
 // Course registry. Each builder returns a fresh course description consumed by the
 // physics core (core/race.js) and the Three.js renderer (render/course-view.js).
+// Every call produces a new per-match layout from `layoutSeed` (random when omitted).
 import { buildFunnelCourse } from './funnel.js';
 import { buildPinballCourse } from './pinball.js';
 import { buildSlalomCourse } from './slalom.js';
@@ -16,8 +17,11 @@ const BUILDERS = {
   slalom: buildSlalomCourse,
 };
 
-export function buildCourse(id) {
+export function buildCourse(id, opts = {}) {
   const b = BUILDERS[id];
   if (!b) throw new Error('unknown course: ' + id);
-  return b();
+  const layoutSeed = (opts.layoutSeed ?? Math.floor(Math.random() * 0xffffffff)) >>> 0;
+  const course = b({ layoutSeed });
+  course.layoutSeed = layoutSeed;
+  return course;
 }

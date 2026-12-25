@@ -218,4 +218,5 @@ export class CameraRig {
   }
 
   snap() { this._snapNeeded = true; this.followInit = false; }
+  snapFollow() { this.followInit = false; }
 }

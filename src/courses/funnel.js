@@ -3,8 +3,15 @@
 // bumpers) drops into a second orbiting saucer, which feeds a 7-tier zigzag bounce chute
 // with spinner gates, deflector pegs and side bumpers, ending in a swirling vortex bowl
 // that spirals down into the warp portal.
+// v2: every match is re-modulated from layoutSeed — spinner directions/speeds, bumper and peg
+// jitter, mirrored zigzag chute, gravity fields (attract / repel), a wormhole pair, a tri-blade
+// windmill, an oscillating sweeper block and glowing bumper discs.
 import { qFromBasis, qAxisAngle, qMul, clamp, smoothstep } from '../core/qmath.js';
 import { slotOrder } from '../core/slotperm.js';
+import {
+  layoutRng, jit, sign, pick, shuffled, quatFacing, addGravityField, addWormhole,
+  bladeSpinnerSolid, sweeperSolid, bumperDiscSolid,
+} from './gimmicks.js';
 
 function makeWell({ cx = 0, cz = 0, rimR, rimY, throatR, throatY, exp = 0.5, nseg = 28, edges = [0, 0.085, 0.23, 0.46, 0.72, 1.0], gravity = 15 }) {
   const DR = rimR - throatR, DY = rimY - throatY;
@@ -18,6 +25,14 @@ function makeWell({ cx = 0, cz = 0, rimR, rimY, throatR, throatY, exp = 0.5, nse
     const k = slopeOf(r);
     const n = Math.sqrt(1 + k * k);
     return [(-k * c) / n, 1 / n, (-k * s) / n];
+  };
+  const pointAt = (r, th, h) => {
+    const c = Math.cos(th), s = Math.sin(th);
+    const N = normalAt(r, c, s);
+    return {
+      pos: [cx + r * c + N[0] * h, yOf(r) + N[1] * h, cz + r * s + N[2] * h],
+      normal: N, tangent: [-s, 0, c],
+    };
   };
   const solids = [];
   for (let b = 0; b < edges.length - 1; b++) {
@@ -51,7 +66,7 @@ function makeWell({ cx = 0, cz = 0, rimR, rimY, throatR, throatY, exp = 0.5, nse
     pos: [cx, 0, cz],
     style: { kind: 'funnelShell', rimR, throatR, rimY, throatY, exp },
   });
-  return { cx, cz, rimR, rimY, throatR, throatY, exp, DR, DY, g: gravity, yOf, slopeOf, normalAt, solids };
+  return { cx, cz, rimR, rimY, throatR, throatY, exp, DR, DY, g: gravity, yOf, slopeOf, normalAt, pointAt, solids };
 }
 
 function addWellRim(well, { ringRadius, ringY, wallH = 0.68, nseg = 28, wallColor = '#3fc9ff', ringColor = '#5ee7ff', rimGlow = '#ffd166', throatGlow = '#ff5fd2' }) {
@@ -76,10 +91,12 @@ function addWellRim(well, { ringRadius, ringY, wallH = 0.68, nseg = 28, wallColo
   solids.push({ t: 'disc', collide: false, pos: [cx, well.throatY - 0.05, cz], style: { kind: 'throatGlow', radius: well.throatR * 0.97 } });
 }
 
-function addWellBumpers(well, list, BR) {
+function addWellBumpers(well, list, BR, rng) {
   const centers = [];
   const solids = well.solids;
-  list.forEach(([r, deg], idx) => {
+  list.forEach(([r0, deg0], idx) => {
+    const r = r0 + (rng ? jit(rng, 0.06) : 0);
+    const deg = deg0 + (rng ? jit(rng, 7) : 0);
     const th = (deg * Math.PI) / 180;
     const c = Math.cos(th), s = Math.sin(th);
     const Nv = well.normalAt(r, c, s);
@@ -149,7 +166,8 @@ function wellSwirl(well, ball, h, race, opt = {}) {
   return true;
 }
 
-export function buildFunnelCourse() {
+export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
+  const lrng = layoutRng('funnel', layoutSeed);
   const GRAV = 11;
 
   // ================================================================ 1) upper galaxy funnel
@@ -162,11 +180,12 @@ export function buildFunnelCourse() {
     [3.8, 25], [3.72, 115], [3.85, 205], [3.78, 295],
     [2.9, 68], [2.86, 158], [2.92, 248], [2.88, 338],
     [2.05, 40], [2.0, 130], [2.08, 220], [2.02, 310],
-  ], 0.4);
+  ], 0.4, lrng);
+  // upper comet arms — random spin directions, speeds and starting phases
   addWellArms(upper, [
-    { r0: 2.5, r1: 3.95, h: 0.5, speed: 0.85, color: '#5ee7ff' },
-    { r0: 1.75, r1: 3.0, h: 0.5, speed: 1.15, color: '#ff7ad9' },
-    { r0: 1.05, r1: 2.0, h: 0.5, speed: 1.5, color: '#ffd166' },
+    { r0: 2.5, r1: 3.95, h: 0.5, speed: sign(lrng) * (0.8 + lrng() * 0.3), color: pick(lrng, ['#5ee7ff', '#8affc1', '#a78bfa']), phase: lrng() * Math.PI * 2 },
+    { r0: 1.75, r1: 3.0, h: 0.5, speed: sign(lrng) * (1.0 + lrng() * 0.4), color: pick(lrng, ['#ff7ad9', '#ffb347', '#ffd166']), phase: lrng() * Math.PI * 2 },
+    { r0: 1.05, r1: 2.0, h: 0.5, speed: sign(lrng) * (1.35 + lrng() * 0.4), color: pick(lrng, ['#ffd166', '#5ee7ff', '#ff7ad9']), phase: lrng() * Math.PI * 2 },
   ]);
 
   // ================================================================ 2) second orbiting saucer (offset)
@@ -178,11 +197,22 @@ export function buildFunnelCourse() {
   addWellRim(saucer, { ringRadius: saucer.rimR + 0.12, ringY: saucer.rimY, wallH: 0.85, nseg: 24, ringColor: '#ffd166', rimGlow: '#5ee7ff', throatGlow: '#ff7ad9' });
   addWellBumpers(saucer, [
     [2.55, 45], [2.52, 135], [2.58, 225], [2.5, 315],
-  ], 0.32);
-  addWellArms(saucer, [
-    { r0: 0.95, r1: 3.05, h: 0.42, speed: 1.05, color: '#ffb347', phase: 0 },
-    { r0: 0.95, r1: 3.05, h: 0.42, speed: 1.05, color: '#5ee7ff', phase: Math.PI },
-  ]);
+  ], 0.32, lrng);
+  // saucer petals: 2 or 3 arms (per-match variation)
+  const saucerArmCount = lrng() < 0.55 ? 2 : 3;
+  const saucerDir = sign(lrng);
+  const saucerBaseSpeed = 0.95 + lrng() * 0.3;
+  const saucerPhase0 = lrng() * Math.PI * 2;
+  const saucerArms = [];
+  for (let i = 0; i < saucerArmCount; i++) {
+    saucerArms.push({
+      r0: 0.95, r1: 3.05, h: 0.42,
+      speed: saucerDir * saucerBaseSpeed * (1 + (lrng() - 0.5) * 0.12),
+      color: ['#ffb347', '#5ee7ff', '#ff7ad9', '#a78bfa'][i % 4],
+      phase: saucerPhase0 + (i * 2 * Math.PI) / saucerArmCount,
+    });
+  }
+  addWellArms(saucer, saucerArms);
   // throat collar: guides marbles from the saucer throat straight down onto the chute's top ramp
   {
     const NCOL = 16, rCol = 1.04;
@@ -219,9 +249,18 @@ export function buildFunnelCourse() {
   chuteSolids.push({ t: 'box', half: [CHALF + 0.3, chHalfY, 0.15], pos: [CX, chMidY, -WALL_Z - 0.15], style: { kind: 'rail', axis: 'z' }, phys: { mat: 'rail' } });
   chuteSolids.push({ t: 'box', half: [CHALF + 0.3, chHalfY, 0.15], pos: [CX, chMidY, WALL_Z + 0.15], style: { kind: 'glassWall', axis: 'z' }, phys: { mat: 'rail' } });
 
+  const chuteMirror = lrng() < 0.5 ? 1 : -1;   // mirror the whole switchback
   const rampInfo = [];
+  const rampPoint = (R, d, lateral = 0) => {
+    // d = distance from the ramp's high end along the slope, lateral = world-z offset
+    return {
+      x: R.cx + R.lx[0] * (d - R.len / 2),
+      y: R.cy + R.lx[1] * (d - R.len / 2),
+      off: d - R.len / 2,
+    };
+  };
   for (let k = 0; k < N_RAMPS; k++) {
-    const dir = k % 2 === 0 ? 1 : -1;
+    const dir = (k % 2 === 0 ? 1 : -1) * chuteMirror;
     const hy = RAMP_TOP - k * PITCH;
     const ly = hy - DROP;
     const cy = (hy + ly) / 2;
@@ -243,22 +282,23 @@ export function buildFunnelCourse() {
       style: { kind: 'ramp', dir, color: k % 2 ? '#45c9ff' : '#3ee6a8' },
       phys: { mat: 'surface' },
     });
-    // deflector peg at the middle of the ramp
+    // deflector peg at the middle of the ramp (jittered sideways)
+    const pegZ = jit(lrng, 0.3);
     chuteSolids.push({
       t: 'cyl', r: 0.19, h: 0.8,
-      pos: [cx, cy + 0.34, 0],
+      pos: [cx, cy + 0.34, pegZ],
       style: { kind: 'peg', r: 0.19, h: 0.8, color: '#ffd166' },
       phys: { mat: 'soft', kick: 2.2, tag: 'peg', kickAxis: [0, 0, 1] },
     });
-    // rotating reversal gate on alternating tiers
+    // rotating reversal gate on alternating tiers (random direction & speed)
     if (k % 2 === 1) {
-      const d = 0.92; // distance from the ramp's high end
+      const d = 0.92 + jit(lrng, 0.08);
       const px = cx - lx[0] * d + nv[0] * 0.42;
       const py = cy - lx[1] * d + nv[1] * 0.42;
       chuteSolids.push({
         t: 'box', half: [0.62, 0.24, 0.12],
         pos: [px, py, 0], quat,
-        motion: { type: 'spin', axis: [nv[0], nv[1], 0], speed: (k % 4 === 1 ? 1 : -1) * (2.0 + (k % 3) * 0.2) },
+        motion: { type: 'spin', axis: [nv[0], nv[1], 0], speed: sign(lrng) * (1.7 + lrng() * 0.6) },
         style: { kind: 'spinner', color: '#ff7ad9', length: 1.24 },
         phys: { mat: 'spinner', kick: 0.85, tag: 'spinner' },
       });
@@ -266,7 +306,7 @@ export function buildFunnelCourse() {
     // side bounce bumpers hugging the walls at the ramp's low end
     for (const s of [-1, 1]) {
       const d = len - 0.55;
-      const bx = cx + lx[0] * (d - len / 2) * 1.0;
+      const bx = cx + lx[0] * (d - len / 2);
       const by = cy + lx[1] * (d - len / 2) + 0.3;
       chuteSolids.push({
         t: 'sphere', r: 0.26, pos: [bx, by, s * (WALL_Z - 0.2)],
@@ -274,6 +314,51 @@ export function buildFunnelCourse() {
         phys: { mat: 'bumper', kick: 2.0, tag: 'bumper' },
       });
     }
+  }
+
+  // ---- v2 chute gimmicks: wormhole exit tier, tri-blade windmill, oscillating sweeper, bumper discs
+  const gimmickHost = { solids: chuteSolids, gravityFields: [], wormholes: [] };
+  const kExit = pick(lrng, [2, 4]);
+  const kBlade = pick(lrng, [0, 2, 4, 6].filter((k) => k !== kExit));
+  const kSweep = pick(lrng, [1, 3, 5, 7].filter((k) => k !== kExit));
+  const discRamps = [];
+  for (const k of [0, 2, 4, 6, 7]) if (k !== kExit && k !== kBlade && k !== kSweep) discRamps.push(k);
+  const discPick = shuffled(lrng, discRamps).slice(0, 2);
+
+  // (a) tri-blade windmill spinner
+  {
+    const R = rampInfo[kBlade];
+    const d = 1.95 + jit(lrng, 0.12);
+    const p = rampPoint(R, d);
+    chuteSolids.push(bladeSpinnerSolid({
+      pos: [p.x + R.nv[0] * 0.42, p.y + R.nv[1] * 0.42, 0],
+      arms: 3, halfLen: 0.62, thick: 0.14, depth: 0.11,
+      speed: sign(lrng) * (1.7 + lrng() * 0.7), axis: [0, 0, 1],
+      color: pick(lrng, ['#ffd166', '#ff7ad9', '#5ee7ff']),
+    }));
+  }
+  // (b) oscillating sweeper block sliding across the ramp lane
+  {
+    const R = rampInfo[kSweep];
+    const d = 4.15 + jit(lrng, 0.15);
+    const p = rampPoint(R, d);
+    chuteSolids.push(sweeperSolid({
+      pos: [p.x + R.nv[0] * 0.48, p.y + R.nv[1] * 0.48, 0], quat: R.quat,
+      half: [0.26, 0.28, 0.42], axis: [0, 0, 1], amp: 0.7 + lrng() * 0.08,
+      freq: 1.05 + lrng() * 0.45, phase: lrng() * Math.PI * 2,
+      color: pick(lrng, ['#ff9de2', '#ffd166', '#8affc1']),
+    }));
+  }
+  // (c) glowing bumper discs on two ramps
+  for (const k of discPick) {
+    const R = rampInfo[k];
+    const d = 3.65 + jit(lrng, 0.25);
+    const p = rampPoint(R, d);
+    const z = sign(lrng) * (0.38 + lrng() * 0.18);
+    chuteSolids.push(bumperDiscSolid({
+      pos: [p.x + R.nv[0] * 0.21, p.y + R.nv[1] * 0.21, z], quat: R.quat,
+      r: 0.34, h: 0.42, color: pick(lrng, ['#ffd166', '#8affc1', '#ff7ad9']),
+    }));
   }
 
   // ================================================================ 4) final vortex bowl
@@ -284,10 +369,49 @@ export function buildFunnelCourse() {
   // decorative inner ring + arms
   chuteSolids.push({ t: 'torus', collide: false, pos: [CX, bowl.rimY + 0.05, 0], style: { kind: 'rimRing', radius: 2.6, tube: 0.05, color: '#ff7ad9' } });
   addWellArms(bowl, [
-    { r0: 1.0, r1: 2.4, h: 0.44, speed: 0.95, color: '#c4b5fd', kick: 0.32, phase: 0 },
-    { r0: 1.0, r1: 2.4, h: 0.44, speed: 0.95, color: '#ff9de2', kick: 0.32, phase: Math.PI },
+    { r0: 1.0, r1: 2.4, h: 0.44, speed: sign(lrng) * (0.85 + lrng() * 0.25), color: '#c4b5fd', kick: 0.32, phase: 0 },
+    { r0: 1.0, r1: 2.4, h: 0.44, speed: sign(lrng) * (0.85 + lrng() * 0.25), color: '#ff9de2', kick: 0.32, phase: Math.PI },
   ]);
   chuteSolids.push({ t: 'portal', collide: false, pos: [CX, bowl.throatY - 0.35, 0], style: { kind: 'portal', radius: 0.8, color: '#5ee7ff' } });
+
+  // ================================================================ 5) gravity fields (attract / repel)
+  const polarityA = lrng() < 0.5 ? 'attract' : 'repel';
+  const polarityB = polarityA === 'attract' ? 'repel' : 'attract';
+  const qHoriz = qAxisAngle(1, 0, 0, -Math.PI / 2);
+  {
+    const thA = lrng() * Math.PI * 2;
+    const rA = 2.35 + lrng() * 0.6;
+    const pA = upper.pointAt(rA, thA, 0.95);
+    addGravityField(gimmickHost, {
+      pos: pA.pos, quat: qHoriz, planeNormal: [0, 1, 0], radius: 2.05,
+      polarity: polarityA, accel: 4.0, thickness: 1.75, phase: lrng() * 6.28,
+    });
+    const thB = lrng() * Math.PI * 2;
+    const rB = 1.85 + lrng() * 0.45;
+    const pB = saucer.pointAt(rB, thB, 0.9);
+    addGravityField(gimmickHost, {
+      pos: pB.pos, quat: qHoriz, planeNormal: [0, 1, 0], radius: 1.62,
+      polarity: polarityB, accel: 3.8, thickness: 1.45, phase: lrng() * 6.28,
+    });
+  }
+
+  // ================================================================ 6) wormhole pair (saucer → lower chute tier)
+  {
+    const cardinals = [0, 90, 180, 270];
+    const thW = (pick(lrng, cardinals) + jit(lrng, 12)) * Math.PI / 180;
+    const entry = saucer.pointAt(2.1, thW, 0.52);
+    const entryQuat = quatFacing(entry.normal, entry.tangent);
+    const R = rampInfo[kExit];
+    const d = 1.25;
+    const p = rampPoint(R, d);
+    const exitPos = [p.x + R.nv[0] * 0.62, p.y + R.nv[1] * 0.62, 0];
+    const exitQuat = quatFacing(R.nv, R.lx);
+    addWormhole(gimmickHost, 0, {
+      entryPos: entry.pos, entryQuat, entryR: 0.52, entryColor: '#ff5fd2',
+      exitPos, exitQuat, exitR: 0.46, exitColor: '#5ee7ff',
+      exitVel: [R.lx[0] * 2.6, R.lx[1] * 2.6, 0], cooldown: 1.4,
+    });
+  }
 
   // merge all solids
   for (const s of saucer.solids) solids.push(s);
@@ -376,6 +500,8 @@ export function buildFunnelCourse() {
     },
     solids,
     bumpers: upper,
+    gravityFields: gimmickHost.gravityFields,
+    wormholes: gimmickHost.wormholes,
     spawn(i, n, weight, rng, idle) {
       if (!course._layout || course._layoutN !== n) {
         course._layout = layout(n);

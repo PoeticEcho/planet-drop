@@ -5,6 +5,7 @@ export class Sound {
     this.enabled = true;
     this.master = null;
     this.lastBlip = 0;
+    this.lastWarp = 0;
     this.blipsInWindow = 0;
     this.windowStart = 0;
   }
@@ -71,10 +72,10 @@ export class Sound {
     this.lastBlip = now; this.blipsInWindow++;
     const pitchVar = 1 + ((ballIdx * 37) % 11 - 5) * 0.035;
     const strength = Math.min(1, impact / 7);
-    const bases = { bumper: 620, peg: 760, spinner: 520, asteroid: 300, surface: 240, ramp: 250, board: 230, rail: 340, funnelWall: 380, island: 480, rimWall: 320, solid: 260, hidden: 240 };
+    const bases = { bumper: 620, bumperDisc: 900, sweeper: 430, peg: 760, spinner: 520, asteroid: 300, surface: 240, ramp: 250, board: 230, rail: 340, funnelWall: 380, island: 480, rimWall: 320, solid: 260, hidden: 240 };
     const base = (bases[tag] || 260) * pitchVar;
-    if (tag === 'bumper' || tag === 'peg' || tag === 'spinner' || tag === 'asteroid' || tag === 'island') {
-      this._tone({ freq: base, slideTo: base * 1.45, type: 'triangle', dur: 0.11, gain: 0.05 + strength * 0.07 });
+    if (tag === 'bumper' || tag === 'bumperDisc' || tag === 'sweeper' || tag === 'peg' || tag === 'spinner' || tag === 'asteroid' || tag === 'island') {
+      this._tone({ freq: base, slideTo: base * (tag === 'bumperDisc' ? 1.6 : 1.45), type: 'triangle', dur: tag === 'bumperDisc' ? 0.14 : 0.11, gain: 0.05 + strength * 0.07 });
     } else {
       this._tone({ freq: base, slideTo: base * 0.82, type: 'sine', dur: 0.07, gain: 0.025 + strength * 0.04 });
     }
@@ -83,6 +84,17 @@ export class Sound {
   boost() {
     if (!this.enabled) return;
     this._noise({ dur: 0.22, gain: 0.035, from: 600, to: 3200 });
+  }
+
+  // wormhole warp: crisp descending whoosh + warble ping
+  warp() {
+    if (!this.enabled) return;
+    const now = performance.now();
+    if (now - this.lastWarp < 55) return;
+    this.lastWarp = now;
+    this._noise({ dur: 0.34, gain: 0.055, from: 3000, to: 420 });
+    this._tone({ freq: 1240, slideTo: 210, type: 'sine', dur: 0.3, gain: 0.085 });
+    this._tone({ freq: 1860, slideTo: 540, type: 'triangle', dur: 0.17, gain: 0.035, delay: 0.02 });
   }
 
   count(n) {
