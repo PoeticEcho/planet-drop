@@ -399,7 +399,8 @@ function setPickMode(mode) {
 // ---------------------------------------------------------------- camera helpers
 function computeFollow(lp) {
   const cf = app.course.camera;
-  if (typeof cf.follow === 'function') return cf.follow(lp);
+  const P = { x: lp[0], y: lp[1], z: lp[2] };
+  if (typeof cf.follow === 'function') return cf.follow(P);
   const off = cf.follow.offset, look = cf.follow.look;
   return { pos: [lp[0] + off[0], lp[1] + off[1], lp[2] + off[2]], target: [lp[0] + look[0], lp[1] + look[1], lp[2] + look[2]] };
 }
@@ -462,8 +463,9 @@ function frame(now) {
     if (lp) {
       const f = computeFollow(lp);
       rig.follow = { pos: new THREE.Vector3(f.pos[0], f.pos[1], f.pos[2]), target: new THREE.Vector3(f.target[0], f.target[1], f.target[2]) };
-    } else rig.follow = null;
-  } else rig.follow = null;
+      rig.setLeader(true);
+    } else { rig.follow = null; rig.setLeader(null); }
+  } else { rig.follow = null; rig.setLeader(null); }
   rig.update(dt);
 
   if (app.state === 'racing') {

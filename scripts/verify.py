@@ -5,13 +5,12 @@ Covers: desktop 1280x800 (idle / racing / winner), 15+ participants (planets #1-
 marbles #10+), all 3 courses (full runs, no OOB / stuck loops), pick modes (1등/꼴찌/선착순),
 camera modes (전체/추격/사선 + drag), mobile portrait 384x832 / 360x640 / 412x915 (zero outer scroll),
 self-contained requests (no external hosts) and zero console/page errors.
-Screenshots required by the brief go to /workspace/downloads/, the rest to verify-out/.
+Screenshots go to the downloads folder (PD_DOWNLOAD_DIR, default ../downloads), the rest to verify-out/.
 """
 import functools, http.server, json, os, socketserver, sys, threading, time
 
-_extra = [p for p in ('/workspace/.chromium-libs/usr/lib/x86_64-linux-gnu',
-                      '/workspace/.libs/root/usr/lib/x86_64-linux-gnu',
-                      '/workspace/tmp/libs/root/usr/lib/x86_64-linux-gnu') if os.path.isdir(p)]
+# optional: extra shared libraries (set PD_LIB_DIRS to a ':'-separated list)
+_extra = [p for p in os.environ.get('PD_LIB_DIRS', '').split(':') if p and os.path.isdir(p)]
 if _extra:
     os.environ['LD_LIBRARY_PATH'] = ':'.join(_extra + [os.environ.get('LD_LIBRARY_PATH', '')])
 
@@ -20,7 +19,7 @@ from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', 'dist'))
 OUT = os.path.join(HERE, '..', 'verify-out')
-DL = '/workspace/downloads'
+DL = os.environ.get('PD_DOWNLOAD_DIR', os.path.join(HERE, '..', 'downloads'))
 os.makedirs(OUT, exist_ok=True)
 os.makedirs(DL, exist_ok=True)
 PORT = 8951
@@ -222,7 +221,7 @@ with sync_playwright() as p:
         st = finish_sim(pg)
         pg.wait_for_timeout(800)
         sd = snap(pg)
-        check(f'C-{cid}3 all 9 finish, no timeout/oob', st == 'done' and len(sd['finished']) == 9 and sd['stats']['oob'] == 0 and sd['time'] < 80, (st, len(sd['finished']), sd['time'], sd['stats']))
+        check(f'C-{cid}3 all 9 finish, no timeout/oob, ~1min run (< 100s)', st == 'done' and len(sd['finished']) == 9 and sd['stats']['oob'] == 0 and 50 <= sd['time'] < 100, (st, len(sd['finished']), sd['time'], sd['stats']))
         check(f'C-{cid}4 winner modal appears', pg.evaluate('!document.getElementById("winnerBackdrop").hidden'))
         pg.click('#btnCloseWinner')
 
@@ -316,8 +315,10 @@ with sync_playwright() as p:
     pg.click('#camSeg button[data-cam="follow"]')
     pg.wait_for_timeout(900)
     shot(pg, os.path.join(OUT, 'desktop-follow-cam.png'))
-    fc = pg.evaluate('({ mode: window.__planetDrop.rig.mode, cam: window.__planetDrop.camera.position.toArray().map(v=>+v.toFixed(2)) })')
-    check('D5 follow camera active and moved near the leader', fc['mode'] == 'follow', fc)
+    fc = pg.evaluate('''() => { const d = window.__planetDrop; const st = d.race.standings(); const p = st[0].ball.body.position;
+        const c = d.camera.position; return { mode: d.rig.mode, cam: c.toArray().map(v=>+v.toFixed(2)), leader: [p.x, p.y, p.z].map(v=>+v.toFixed(2)),
+        dist: +Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z).toFixed(2) }; }''')
+    check('D5 follow camera active and framing the leader (camera within 12 units)', fc['mode'] == 'follow' and fc['dist'] < 12, fc)
     pg.click('#camSeg button[data-cam="orbit"]')
     pg.wait_for_timeout(500)
     az0 = pg.evaluate('window.__planetDrop.rig.userAz')
@@ -401,6 +402,30 @@ with sync_playwright() as p:
         check(f'E-{w}x{h} mobile errs zero', not merrs['console'] and not merrs['page'] and not merrs['failed'], merrs)
         c.close()
 
+    # ---------------------------------------------------------------- G. ~1 minute run screenshots (3 courses)
+    print('\n[G] ~1-minute run screenshots — funnel / pinball / slalom (mid-race, whole course in frame)')
+    browser.close()
+    browser = p.chromium.launch(args=LAUNCH)
+    c, pg, gerrs = new_page(browser, 1280, 800)
+    for cid in ('funnel', 'pinball', 'slalom'):
+        pg.click(f'#courseTabs .ctab[data-course="{cid}"]')
+        pg.wait_for_timeout(400)
+        start_direct(pg, 20261225, full=True)
+        pg.evaluate('window.__planetDrop.stepTo(20)')
+        pg.wait_for_timeout(700)
+        s_g = snap(pg)
+        check(f'G-{cid}1 20s into the run: racing, oob 0', s_g['state'] == 'racing' and s_g['stats']['oob'] == 0, (s_g['state'], s_g['stats']))
+        shot(pg, os.path.join(DL, f'planet-drop-1min-{cid}.png'))
+        st = finish_sim(pg)
+        pg.wait_for_timeout(600)
+        sd = snap(pg)
+        fin = [f['t'] for f in sd['finished']]
+        check(f'G-{cid}2 full 9-planet run ~1 minute: first 40-70s, last 50-95s', st == 'done' and len(fin) == 9 and 40 <= fin[0] <= 70 and 50 <= fin[-1] <= 95, (st, fin[:2], fin[-2:]))
+        pg.click('#btnCloseWinner')
+        pg.wait_for_timeout(200)
+    check('G-errs zero', not gerrs['console'] and not gerrs['page'] and not gerrs['failed'] and not gerrs['external'], gerrs)
+    c.close()
+
     # ---------------------------------------------------------------- F. slalom mobile screenshot for records
     print('\n[F] Mobile slalom + orbit screenshot (records)')
     browser.close()
@@ -422,12 +447,33 @@ httpd.shutdown()
 
 fails = [c for c in RESULTS['checks'] if not c['ok']]
 RESULTS['summary'] = {'total': len(RESULTS['checks']), 'passed': len(RESULTS['checks']) - len(fails), 'failed': len(fails)}
+tag = os.environ.get('VTAG', 'all')
+partp = os.path.join(HERE, '..', 'verify-parts.json')
+parts = {}
+if tag != 'all' and os.path.exists(partp):
+    try:
+        parts = json.load(open(partp))
+    except Exception:
+        parts = {}
+if tag == 'all':
+    merged = RESULTS
+else:
+    parts[tag] = RESULTS
+    json.dump(parts, open(partp, 'w'), ensure_ascii=False, indent=1)
+    merged = {'checks': [], 'errors': [], 'shots': [], 'notes': []}
+    for k in ('desk', 'stress', 'mobile'):
+        if k in parts:
+            for kk in ('checks', 'errors', 'shots', 'notes'):
+                merged[kk].extend(parts[k].get(kk, []))
+    mfails = [c for c in merged['checks'] if not c['ok']]
+    merged['summary'] = {'total': len(merged['checks']), 'passed': len(merged['checks']) - len(mfails), 'failed': len(mfails)}
 outp = os.path.join(HERE, '..', 'verify-result.json')
 with open(outp, 'w') as f:
-    json.dump(RESULTS, f, ensure_ascii=False, indent=1)
+    json.dump(merged, f, ensure_ascii=False, indent=1)
+ALLFAIL = [c for c in merged['checks'] if not c['ok']]
 print('\n==== SUMMARY ====')
-print(json.dumps(RESULTS['summary'], ensure_ascii=False))
-for f_ in fails:
+print(json.dumps(merged['summary'], ensure_ascii=False))
+for f_ in ALLFAIL:
     print('FAILED:', f_['name'], '::', f_['detail'])
 print('saved', outp)
-sys.exit(1 if fails else 0)
+sys.exit(1 if ALLFAIL else 0)

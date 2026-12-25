@@ -88,9 +88,9 @@ export class Race {
         contactEquationStiffness: 1e7,
         contactEquationRelaxation: 3,
       }));
-    // NOTE: friction must stay below tan(slope) of the courses (≈0.24), otherwise cannon's
-    // friction equation can hold a ball statically on a slope instead of letting it roll.
-    cm(mats.ball, mats.surface, 0.12, 0.25);
+    // NOTE: friction must stay well below tan(slope) of the gentlest course (≈0.10), otherwise
+    // cannon's friction equation can hold a ball statically on a slope instead of letting it roll.
+    cm(mats.ball, mats.surface, 0.06, 0.25);
     cm(mats.ball, mats.rail, 0.04, 0.30);
     cm(mats.ball, mats.bumper, 0.04, 0.70);
     cm(mats.ball, mats.spinner, 0.08, 0.30);
@@ -354,7 +354,7 @@ export class Race {
           course.nudge(b, b.stuck, this);
         } else if (prog <= b.lastProgress + 0.004) {
           b.stall += dtc;
-          if (b.stall > 5) {
+          if (b.stall > 3.5) {
             b.stall = 0;
             b.stuck = Math.max(b.stuck + 1, 2);
             this.stats.stuck++;

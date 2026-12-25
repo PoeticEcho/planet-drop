@@ -1,4 +1,5 @@
 node_modules/
 verify-out/
+__pycache__/
 *.log
 .DS_Store

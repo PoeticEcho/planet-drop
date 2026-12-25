@@ -2,9 +2,8 @@
 """Smoke test — loads dist/ in headless Chromium (SwiftShader WebGL), captures console + a screenshot."""
 import functools, http.server, json, os, socketserver, sys, threading
 
-_extra = [p for p in ('/workspace/.chromium-libs/usr/lib/x86_64-linux-gnu',
-                      '/workspace/.libs/root/usr/lib/x86_64-linux-gnu',
-                      '/workspace/tmp/libs/root/usr/lib/x86_64-linux-gnu') if os.path.isdir(p)]
+# optional: extra shared libraries (set PD_LIB_DIRS to a ':'-separated list)
+_extra = [p for p in os.environ.get('PD_LIB_DIRS', '').split(':') if p and os.path.isdir(p)]
 if _extra:
     os.environ['LD_LIBRARY_PATH'] = ':'.join(_extra + [os.environ.get('LD_LIBRARY_PATH', '')])
 

@@ -2,9 +2,8 @@
 """Ad-hoc screenshot helper: loads dist/, sets up a scenario, steps sim to time T, saves a PNG."""
 import argparse, functools, http.server, json, os, socketserver, threading
 
-_extra = [p for p in ('/workspace/.chromium-libs/usr/lib/x86_64-linux-gnu',
-                      '/workspace/.libs/root/usr/lib/x86_64-linux-gnu',
-                      '/workspace/tmp/libs/root/usr/lib/x86_64-linux-gnu') if os.path.isdir(p)]
+# optional: extra shared libraries (set PD_LIB_DIRS to a ':'-separated list)
+_extra = [p for p in os.environ.get('PD_LIB_DIRS', '').split(':') if p and os.path.isdir(p)]
 if _extra:
     os.environ['LD_LIBRARY_PATH'] = ':'.join(_extra + [os.environ.get('LD_LIBRARY_PATH', '')])
 
@@ -20,7 +19,7 @@ ap.add_argument('--t', type=float, default=0)      # sim seconds to fast-forward
 ap.add_argument('--cam', default='top')
 ap.add_argument('--pick', default='first')
 ap.add_argument('--topn', type=int, default=3)
-ap.add_argument('--out', default='/workspace/tmp/pd-shots/shot.png')
+ap.add_argument('--out', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'verify-out', 'shot.png'))
 ap.add_argument('--mobile', action='store_true')
 ap.add_argument('--wait', type=int, default=700)
 ap.add_argument('--modal', action='store_true')
@@ -37,7 +36,7 @@ threading.Thread(target=httpd.serve_forever, daemon=True).start()
 LAUNCH = ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
           '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required']
 UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36'
-os.makedirs(os.path.dirname(args.out), exist_ok=True)
+os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
 
 with sync_playwright() as p:
     b = p.chromium.launch(args=LAUNCH)

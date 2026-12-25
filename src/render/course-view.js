@@ -38,7 +38,7 @@ export function buildCourseView(scene, course, world) {
     holder.add(e);
   };
 
-  const fix = { rimWall: null };
+  const fix = { rimWalls: null };
   const funnelTex = T.makeFunnelTexture();
   const boardTex = T.makeBoardTexture();
   const throatTex = T.makeThroatGlowTexture();
@@ -92,21 +92,24 @@ export function buildCourseView(scene, course, world) {
           const tg = new THREE.TorusGeometry(r, 0.035, 8, 96);
           const tm = new THREE.Mesh(tg, new THREE.MeshBasicMaterial({ color: u > 0.7 ? '#5ee7ff' : '#ff7ad9', transparent: true, opacity: 0.55, toneMapped: false }));
           tm.rotation.x = Math.PI / 2; tm.position.y = y;
-          root.add(tm);
+          child.add(tm);
         }
         anim.push({ tex: funnelTex, ax: 0.03, ay: 0 });
         break;
       }
       case 'rimWall': {
-        if (!fix.rimWall) {
-          // one clean glass cylinder instead of 28 overlapping facets
-          const r = Math.hypot(s.pos[0], s.pos[2]) + s.half[2];
+        const wcx = st.cx ?? 0, wcz = st.cz ?? 0;
+        const key = `${wcx},${wcz}`;
+        if (!fix.rimWalls) fix.rimWalls = {};
+        if (!fix.rimWalls[key]) {
+          // one clean glass cylinder per well instead of 28 overlapping facets
+          const r = st.radius ?? (Math.hypot(s.pos[0], s.pos[2]) + s.half[2]);
           const geo = new THREE.CylinderGeometry(r, r, s.half[1] * 2, 72, 1, true);
           const mat = new THREE.MeshStandardMaterial({ color: '#3fc9ff', emissive: '#1a7fa8', emissiveIntensity: 0.55, transparent: true, opacity: 0.075, roughness: 0.15, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
           const mesh = new THREE.Mesh(geo, mat);
-          mesh.position.set(0, s.pos[1], 0);
+          mesh.position.set(wcx, s.pos[1], wcz);
           root.add(mesh);
-          fix.rimWall = mesh;
+          fix.rimWalls[key] = mesh;
         }
         break;
       }

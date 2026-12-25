@@ -1,131 +1,341 @@
 // Course 2 — 소행성 핀볼 (Asteroid Pinball)
-// A tilted cosmic pinball slope: bumper pegs, counter-rotating spinner bars, gravity boost pads,
-// asteroid bumpers and a final funnel that feeds the finish portal.
-import { qFromBasis, qAxisAngle, qMul, clamp } from '../core/qmath.js';
+// A long tilted cosmic pinball board in three zones:
+//   Upper Bumper Field  →  Mid Spinner & Split Asteroid Gates  →  Lower Switchback Chute
+// …ending in a swirling vortex bowl under the board's tail that drops into the warp portal.
+import { qFromBasis, qAxisAngle, qMul, clamp, smoothstep } from '../core/qmath.js';
 import { slotOrder } from '../core/slotperm.js';
 
 export function buildPinballCourse() {
-  const BETA = (24 * Math.PI) / 180;
+  const GRAV = 8;
+  const BETA = (32 * Math.PI) / 180;
   const cosB = Math.cos(BETA), sinB = Math.sin(BETA);
   const U = [1, 0, 0];
   const V = [0, -cosB, sinB];      // downhill along the board
   const N = [0, sinB, cosB];       // board normal (up & toward the viewer)
-  const O = [0, 7 * cosB, -7 * sinB];
+  const O = [0, 0, 0];
   const W = (u, v, h) => [O[0] + u, O[1] + V[1] * v + N[1] * h, O[2] + V[2] * v + N[2] * h];
   const Qb = qFromBasis(U, [0, cosB, -sinB], N); // board frame: x=u, y=-v, z=normal
   const ql = (phi) => qMul(Qb, qAxisAngle(0, 0, 1, phi));
   const qCyl = qMul(Qb, qAxisAngle(1, 0, 0, Math.PI / 2)); // cylinder axis (local Y) -> board normal
 
-  const BOARD_LEN = 16.2;
-  const HALF_U = 3.8;   // playable half width
+  // ------------------------------------------------------------------ layout constants
+  const HALF_U = 3.76;             // playable half width
+  const V_BAY = 5.9;               // launch bay (spawn grid) ends here
+  const A0 = 5.9, A1 = 10.4;       // Zone A — Upper Bumper Field
+  const N1 = { v0: 10.4, v1: 11.0, gap: 0.9 };
+  const B0 = 11.0, B1 = 15.0;      // Zone B — Mid Spinner & Split Asteroid Gates
+  const N2 = { v0: 15.0, v1: 15.6, gap: 0.85 };
+  const V_END = 15.72;
+  const BOARD_LEN = V_END;
+  // Zone C — world-space switchback chute hanging under the board's tail
+  const ZC = V[2] * V_END;         // z centre of the chute
+  const CH = 3.4;                  // chute half width (x)
+  const ZW = 1.35;                 // chute half depth (z)
+  const RAMP_TOP = V[1] * V_END - 0.95;
+  const PITCH = 1.45, DROP = 0.65, SPAN = 5.6, N_TIERS = 6;
+  const CHUTE_TOP = RAMP_TOP + 0.55;
+
   const solids = [];
 
-  // board slab (local half extents: x = u width, y = v length, z = h thickness)
+  // ------------------------------------------------------------------ board slab + rails
   solids.push({
-    t: 'box', half: [4.32, BOARD_LEN / 2 + 0.1, 0.25],
+    t: 'box', half: [4.3, BOARD_LEN / 2 + 0.1, 0.25],
     pos: W(0, BOARD_LEN / 2, -0.25), quat: Qb,
-    style: { kind: 'board', w: 8.64, len: BOARD_LEN }, phys: { mat: 'surface' },
+    style: { kind: 'board', w: 8.6, len: BOARD_LEN }, phys: { mat: 'surface' },
   });
-  // top wall
   solids.push({
-    t: 'box', half: [4.3, 0.16, 0.42], pos: W(0, 0.18, 0.3), quat: Qb,
+    t: 'box', half: [4.28, 0.16, 0.62], pos: W(0, 0.18, 0.62), quat: Qb,
     style: { kind: 'rail', axis: 'u' }, phys: { mat: 'rail' },
   });
-  // side rails
   for (const s of [-1, 1]) {
     solids.push({
-      t: 'box', half: [0.24, BOARD_LEN / 2 + 0.1, 0.42], pos: W(s * 4.04, BOARD_LEN / 2, 0.3), quat: Qb,
+      t: 'box', half: [0.24, BOARD_LEN / 2 + 0.1, 0.42], pos: W(s * 4.02, BOARD_LEN / 2, 0.3), quat: Qb,
+      style: { kind: 'rail', axis: 'v', side: s }, phys: { mat: 'rail' },
+    });
+    // taller side walls around the launch bay (keeps dense starting crowds on the board)
+    solids.push({
+      t: 'box', half: [0.22, V_BAY / 2 + 0.2, 0.62], pos: W(s * 4.04, V_BAY / 2, 0.62), quat: Qb,
       style: { kind: 'rail', axis: 'v', side: s }, phys: { mat: 'rail' },
     });
   }
 
-  // final funnel walls converging to the exit gap
-  {
-    const topV = 13.3, gapV = 16.15, gapU = 0.95;
-    const du = HALF_U - gapU, dv = gapV - topV;
+  // zone-neck funnel walls converging to an exit gap
+  const addNeck = (v0, v1, gap) => {
+    const du = HALF_U - gap, dv = v1 - v0;
     const len = Math.hypot(du, dv);
     for (const s of [-1, 1]) {
-      const cu = s * (HALF_U + gapU) / 2, cv = (topV + gapV) / 2;
+      const cu = (s * (HALF_U + gap)) / 2, cv = (v0 + v1) / 2;
       const phi = s < 0 ? Math.atan2(-dv, du) : Math.atan2(-dv, -du);
       solids.push({
-        t: 'box', half: [len / 2 + 0.05, 0.18, 0.56], pos: W(cu, cv, 0.42), quat: ql(phi),
+        t: 'box', half: [len / 2 + 0.05, 0.16, 0.62], pos: W(cu, cv, 0.42), quat: ql(phi),
         style: { kind: 'funnelWall', side: s }, phys: { mat: 'rail' },
       });
     }
-  }
-  // exit portal under the board end (visual)
-  solids.push({ t: 'portal', collide: false, pos: W(0, BOARD_LEN + 0.35, 0.15), quat: Qb, style: { kind: 'portal', radius: 0.9, color: '#ff7ad9' } });
+  };
+  addNeck(N1.v0, N1.v1, N1.gap);
+  addNeck(N2.v0, N2.v1, N2.gap);
 
-  // ---------- bumper pegs
-  const PEG_R = 0.42, PEG_H = 1.0;
+  // ------------------------------------------------------------------ pegs, bumpers, spinners, pads
   const pegs = [];
-  const addPeg = (u, v, r = PEG_R) => {
+  const addPeg = (u, v, r = 0.32, kick = 2.6) => {
     pegs.push([u, v, r]);
     solids.push({
-      t: 'cyl', r, rTop: r * 0.82, h: PEG_H, pos: W(u, v, 0.28), quat: qCyl,
-      style: { kind: 'peg', r, h: PEG_H, color: '#5ee7ff' },
-      phys: { mat: 'bumper', kick: 3.4, tag: 'peg' },
+      t: 'cyl', r, rTop: r * 0.82, h: 1.0, pos: W(u, v, 0.28), quat: qCyl,
+      style: { kind: 'peg', r, h: 1.0, color: '#5ee7ff' },
+      phys: { mat: 'bumper', kick, tag: 'peg' },
     });
   };
-  for (const u of [-2.75, -1.45, 1.45, 2.75]) addPeg(u, 7.85);
-  for (const u of [-1.9, 1.9]) addPeg(u, 10.25);
-  for (const u of [-2.7, 0, 2.7]) addPeg(u, 11.55);
-
-  // asteroid bumpers (big rock orbs overlapping the rails)
-  for (const s of [-1, 1]) {
-    const r = 0.78;
-    solids.push({
-      t: 'sphere', r, pos: W(s * 3.25, 10.25, 0.55),
-      style: { kind: 'asteroid', r, seed: s > 0 ? 7 : 3 }, phys: { mat: 'bumper', kick: 4.2, tag: 'asteroid' },
-    });
-  }
-
-  // ---------- rotating spinner bars (kinematic windmills in the board plane)
-  const spinners = [
-    { u: 0, v: 9.05, half: 1.1, speed: 3.0, color: '#ffd166' },
-    { u: -1.95, v: 12.9, half: 0.85, speed: -3.4, color: '#ff7ad9' },
-    { u: 1.95, v: 12.9, half: 0.85, speed: 3.4, color: '#5ee7ff' },
+  // Zone A — staggered plinko rows
+  const rowsA = [
+    [6.8, [-2.9, -1.45, 0, 1.45, 2.9]],
+    [7.95, [-2.9, -1.45, 0, 1.45, 2.9]],
+    [9.1, [-2.9, -1.45, 0, 1.45, 2.9]],
   ];
-  for (const sp of spinners) {
-    solids.push({
-      t: 'box', half: [sp.half, 0.16, 0.3],
-      pos: W(sp.u, sp.v, 0.42), quat: Qb,
-      motion: { type: 'spin', axis: N, speed: sp.speed },
-      style: { kind: 'spinner', color: sp.color, length: sp.half * 2 },
-      phys: { mat: 'spinner', kick: 1.3, tag: 'spinner' },
-    });
-  }
+  for (const [v, us] of rowsA) for (const u of us) addPeg(u, v);
+  // Zone B — a few deflector pegs around the gates
+  for (const [u, v] of [[-1.6, 12.8], [1.6, 12.8], [-2.85, 13.75], [2.85, 13.75], [-1.3, 14.2], [1.3, 14.2]]) addPeg(u, v, 0.3, 2.8);
 
-  // ---------- gravity boost pads (zone + glowing chevron visuals)
-  const pads = [
-    { u0: -1.25, u1: 1.25, v0: 7.05, v1: 7.72, accel: 13, cap: 12.5, color: '#5ee7ff' },
-    { u0: -1.3, u1: -0.5, v0: 10.66, v1: 11.3, accel: 13, cap: 12.5, color: '#8affc1' },
-    { u0: 0.5, u1: 1.3, v0: 10.66, v1: 11.3, accel: 13, cap: 12.5, color: '#8affc1' },
-  ];
-  for (const p of pads) {
+  // asteroid bumpers hugging the side rails
+  const addAsteroid = (u, v, r = 0.68, kick = 3.0) => {
+    solids.push({
+      t: 'sphere', r, pos: W(u, v, 0.42),
+      style: { kind: 'asteroid', r, seed: ((u * 7 + v * 13) | 0) & 7 },
+      phys: { mat: 'bumper', kick, tag: 'asteroid' },
+    });
+  };
+  addAsteroid(-3.02, 6.55); addAsteroid(3.02, 6.55);
+  addAsteroid(-3.02, 9.0); addAsteroid(3.02, 9.0);
+  addAsteroid(-3.02, 11.75); addAsteroid(3.02, 11.75);
+  addAsteroid(-3.02, 13.4); addAsteroid(3.02, 13.4);
+
+  // split gates (inverted-V deflectors) in Zone B
+  const addSplitter = (vApex, spread = 1.3, drop = 1.3, color = '#a78bfa') => {
+    const len = Math.hypot(spread, drop);
+    for (const s of [-1, 1]) {
+      const cu = (s * spread) / 2, cv = vApex + drop / 2;
+      const phi = Math.atan2(-drop, s * spread);
+      solids.push({
+        t: 'box', half: [len / 2, 0.1, 0.34], pos: W(cu, cv, 0.34), quat: ql(phi),
+        style: { kind: 'island', color }, phys: { mat: 'bumper', kick: 1.3, tag: 'island' },
+      });
+    }
+  };
+  addSplitter(11.3, 1.25, 1.25, '#a78bfa');
+  addSplitter(13.0, 1.35, 1.35, '#7c5cff');
+
+  // rotating spinner windmills
+  const spinners = [];
+  const addSpinner = (u, v, half, speed, color) => {
+    spinners.push({ u, v, half, speed });
+    solids.push({
+      t: 'box', half: [half, 0.16, 0.3],
+      pos: W(u, v, 0.42), quat: Qb,
+      motion: { type: 'spin', axis: N, speed },
+      style: { kind: 'spinner', color, length: half * 2 },
+      phys: { mat: 'spinner', kick: 0.95, tag: 'spinner' },
+    });
+  };
+  addSpinner(0, 7.4, 0.7, 2.0, '#ffd166');
+  addSpinner(0, 9.3, 0.8, -1.8, '#ff7ad9');
+  addSpinner(-2.35, 12.35, 0.9, -2.5, '#5ee7ff');
+  addSpinner(2.35, 12.35, 0.9, 2.5, '#5ee7ff');
+  addSpinner(0, 13.95, 1.0, 2.1, '#ff7ad9');
+
+  // gravity boost pads (zone + glowing chevrons)
+  const pads = [];
+  const addPad = (u0, u1, v0, v1, accel, cap, color = '#5ee7ff') => {
+    pads.push({ u0, u1, v0, v1, accel, cap });
     solids.push({
       t: 'rect', collide: false,
-      pos: W((p.u0 + p.u1) / 2, (p.v0 + p.v1) / 2, 0.035), quat: Qb,
-      style: { kind: 'boostPad', w: p.u1 - p.u0, len: p.v1 - p.v0, color: p.color },
+      pos: W((u0 + u1) / 2, (v0 + v1) / 2, 0.035), quat: Qb,
+      style: { kind: 'boostPad', w: u1 - u0, len: v1 - v0, color },
     });
-  }
+  };
+  addPad(-1.1, 1.1, 5.25, 5.8, 6.5, 8.0, '#5ee7ff');
+  addPad(-1.1, 1.1, 6.05, 6.4, 6.5, 8.0, '#5ee7ff');
+  addPad(-1.7, -0.45, 11.05, 11.5, 6.5, 8.0, '#8affc1');
+  addPad(0.45, 1.7, 11.05, 11.5, 6.5, 8.0, '#8affc1');
+  addPad(-0.8, 0.8, 14.45, 14.85, 6.5, 8.0, '#8affc1');
 
+  // ------------------------------------------------------------------ Zone C — world-space switchback chute under the tail
+  const tiers = [];
+  {
+    const chMidY = (CHUTE_TOP + (RAMP_TOP - (N_TIERS - 1) * PITCH - DROP - 0.6)) / 2;
+    const chHalfY = (CHUTE_TOP - (RAMP_TOP - (N_TIERS - 1) * PITCH - DROP - 0.6)) / 2;
+    solids.push({ t: 'box', half: [0.45, chHalfY, ZW + 0.5], pos: [-CH - 0.45, chMidY, ZC], style: { kind: 'rail', axis: 'y' }, phys: { mat: 'rail' } });
+    solids.push({ t: 'box', half: [0.45, chHalfY, ZW + 0.5], pos: [CH + 0.45, chMidY, ZC], style: { kind: 'rail', axis: 'y' }, phys: { mat: 'rail' } });
+    solids.push({ t: 'box', half: [CH + 0.9, chHalfY, 0.45], pos: [0, chMidY, ZC - ZW - 0.45], style: { kind: 'rail', axis: 'z' }, phys: { mat: 'rail' } });
+    solids.push({ t: 'box', half: [CH + 0.9, chHalfY, 0.45], pos: [0, chMidY, ZC + ZW + 0.45], style: { kind: 'glassWall', axis: 'z' }, phys: { mat: 'rail' } });
+
+    for (let k = 0; k < N_TIERS; k++) {
+      const dir = k % 2 === 0 ? 1 : -1;
+      const hy = RAMP_TOP - k * PITCH;
+      const ly = hy - DROP;
+      const cy = (hy + ly) / 2;
+      const len = Math.hypot(SPAN, DROP);
+      const ang = Math.atan2(DROP, SPAN);
+      const theta = dir > 0 ? -ang : ang;
+      const quat = qAxisAngle(0, 0, 1, theta);
+      const lx = [dir > 0 ? Math.cos(ang) : -Math.cos(ang), -Math.sin(ang), 0];
+      const nv = [-Math.sin(theta), Math.cos(theta), 0];
+      const cx = -dir * (CH - 0.04 - SPAN / 2);
+      tiers.push({ k, dir, hy, ly, cy, cx, len, ang, theta, quat, lx, nv });
+      solids.push({
+        t: 'box', half: [len / 2, 0.12, ZW - 0.02], pos: [cx, cy, ZC], quat,
+        style: { kind: 'ramp', dir, color: k % 2 ? '#45c9ff' : '#3ee6a8' }, phys: { mat: 'surface' },
+      });
+      // deflector peg at mid-ramp
+      solids.push({
+        t: 'cyl', r: 0.19, rTop: 0.16, h: 0.8, pos: [cx, cy + 0.34, ZC],
+        style: { kind: 'peg', r: 0.19, h: 0.8, color: '#ffd166' },
+        phys: { mat: 'soft', kick: 1.4, tag: 'peg', kickAxis: [0, 0, 1] },
+      });
+      // rotating reversal gate on alternating tiers
+      if (k % 2 === 1) {
+        const d = 0.92;
+        solids.push({
+          t: 'box', half: [0.6, 0.24, 0.12],
+          pos: [cx - lx[0] * d + nv[0] * 0.42, cy - lx[1] * d + nv[1] * 0.42, ZC], quat,
+          motion: { type: 'spin', axis: [nv[0], nv[1], 0], speed: (k % 4 === 1 ? 1 : -1) * (1.4 + (k % 3) * 0.12) },
+          style: { kind: 'spinner', color: '#ff7ad9', length: 1.2 },
+          phys: { mat: 'spinner', kick: 0.5, tag: 'spinner' },
+        });
+      }
+      // single side bumper on the wall end of each ramp (adds late deflections)
+      {
+        const sgn = dir > 0 ? -1 : 1;
+        const d = len - 0.6;
+        solids.push({
+          t: 'sphere', r: 0.25, pos: [cx + lx[0] * (d - len / 2), cy + lx[1] * (d - len / 2) + 0.3, ZC + sgn * (ZW - 0.22)],
+          style: { kind: 'bumper', r: 0.25, color: k % 2 ? '#5ee7ff' : '#ff5fd2' },
+          phys: { mat: 'bumper', kick: 1.8, tag: 'bumper' },
+        });
+      }
+    }
+  }
+  const CHUTE_BOT = RAMP_TOP - (N_TIERS - 1) * PITCH - DROP - 0.6;
+
+  // ------------------------------------------------------------------ final vortex bowl under the board tail
+  const BOWL_R = 3.85, BOWL_RIM_Y = RAMP_TOP - (N_TIERS - 1) * PITCH - DROP - 0.75, BOWL_THROAT_Y = BOWL_RIM_Y - 2.3;
+  const BOWL_CX = 0, BOWL_CZ = ZC;
+  const BOWL_THROAT_R = 0.9;
+  const bDR = BOWL_R - BOWL_THROAT_R, bDY = BOWL_RIM_Y - BOWL_THROAT_Y;
+  const bowlY = (r) => BOWL_THROAT_Y + bDY * Math.pow(clamp((r - BOWL_THROAT_R) / bDR, 0, 1), 0.5);
+  const bowlSlope = (r) => {
+    if (r <= BOWL_THROAT_R + 1e-3) return 0;
+    const u = clamp((r - BOWL_THROAT_R) / bDR, 0.03, 1);
+    return (bDY * 0.5 * Math.pow(u, -0.5)) / bDR;
+  };
+  {
+    const NSEG = 26;
+    const EDGES = [0.0, 0.13, 0.36, 0.66, 1.0];
+    for (let b = 0; b < EDGES.length - 1; b++) {
+      const r0 = BOWL_THROAT_R + bDR * EDGES[b], r1 = BOWL_THROAT_R + bDR * EDGES[b + 1];
+      const y0 = bowlY(r0), y1 = bowlY(r1);
+      const chord = Math.hypot(r1 - r0, y1 - y0);
+      const ur = (r1 - r0) / chord, uy = (y1 - y0) / chord;
+      const nr = -uy, ny = ur;
+      const rm = (r0 + r1) / 2;
+      const Wf = ((2 * Math.PI * rm) / NSEG) * 1.14;
+      for (let i = 0; i < NSEG; i++) {
+        const th = ((i + 0.5) * 2 * Math.PI) / NSEG;
+        const c = Math.cos(th), s = Math.sin(th);
+        const Uu = [ur * c, uy, ur * s];
+        const Nv = [nr * c, ny, nr * s];
+        const T = [-s, 0, c];
+        const midY = (y0 + y1) / 2;
+        solids.push({
+          t: 'box', half: [chord / 2 + 0.04, 0.15, Wf / 2],
+          pos: [BOWL_CX + rm * c + Nv[0] * -0.15, midY + Nv[1] * -0.15, BOWL_CZ + rm * s + Nv[2] * -0.15],
+          quat: qFromBasis(Uu, Nv, T),
+          style: { kind: 'hidden' }, phys: { mat: 'surface' },
+        });
+      }
+    }
+    solids.push({
+      t: 'shell', collide: false, pos: [BOWL_CX, 0, BOWL_CZ],
+      style: { kind: 'funnelShell', rimR: BOWL_R, throatR: BOWL_THROAT_R, rimY: BOWL_RIM_Y, throatY: BOWL_THROAT_Y, exp: 0.5 },
+    });
+    solids.push({ t: 'torus', collide: false, pos: [BOWL_CX, BOWL_RIM_Y + 0.04, BOWL_CZ], style: { kind: 'rimRing', radius: BOWL_R + 0.03, tube: 0.07, color: '#ff7ad9' } });
+    solids.push({ t: 'torus', collide: false, pos: [BOWL_CX, BOWL_THROAT_Y + 0.03, BOWL_CZ], style: { kind: 'throatRing', radius: BOWL_THROAT_R + 0.04, tube: 0.07, color: '#5ee7ff' } });
+    solids.push({ t: 'disc', collide: false, pos: [BOWL_CX, BOWL_THROAT_Y - 0.05, BOWL_CZ], style: { kind: 'throatGlow', radius: BOWL_THROAT_R * 0.96 } });
+    // two orbiting vortex arms
+    for (const ph of [0, Math.PI]) {
+      const r0 = 1.0, r1 = 2.7, h = 0.42;
+      const y0 = bowlY(r0), y1 = bowlY(r1);
+      const len = Math.hypot(r1 - r0, y1 - y0);
+      const ur = (r1 - r0) / len, uy = (y1 - y0) / len;
+      const nr = -uy, ny = ur;
+      const rm = (r0 + r1) / 2, ym = (y0 + y1) / 2;
+      const lp = [rm + nr * h, ym + ny * h, 0];
+      const cph = Math.cos(ph), sph = Math.sin(ph);
+      const baseQ = qFromBasis([ur, uy, 0], [nr, ny, 0], [0, 0, 1]);
+      solids.push({
+        t: 'box', half: [len / 2, 0.13, 0.17],
+        pos: [BOWL_CX, 0, BOWL_CZ],
+        shapePos: [lp[0] * cph + lp[2] * sph, lp[1], -lp[0] * sph + lp[2] * cph],
+        shapeQuat: ph ? qMul(qAxisAngle(0, 1, 0, ph), baseQ) : baseQ,
+        motion: { type: 'spin', axis: [0, 1, 0], speed: 0.9 },
+        style: { kind: 'spinner', color: ph ? '#ff9de2' : '#c4b5fd', length: len },
+        phys: { mat: 'spinner', kick: 0.3, tag: 'spinner' },
+      });
+    }
+    solids.push({ t: 'portal', collide: false, pos: [BOWL_CX, BOWL_THROAT_Y - 0.35, BOWL_CZ], style: { kind: 'portal', radius: 0.82, color: '#a78bfa' } });
+  }
+  const FIN_Y = BOWL_THROAT_Y - 0.4;
+
+  // ------------------------------------------------------------------ helpers
   const toUV = (p) => {
     const dy = p.y - O[1], dz = p.z - O[2];
     return [p.x - O[0], dy * V[1] + dz * V[2]];
   };
+  const toH = (p) => {
+    const dy = p.y - O[1], dz = p.z - O[2];
+    return dy * N[1] + dz * N[2];
+  };
+  const inBowl = (p) => {
+    const r = Math.hypot(p.x - BOWL_CX, p.z - BOWL_CZ);
+    return p.y < BOWL_RIM_Y + 0.05 && p.y > BOWL_THROAT_Y - 0.4 && r < BOWL_R + 0.3;
+  };
+  const bowlSwirl = (p, v, h, race, accel = 8, drag = 0.55, agit = 1.4) => {
+    const dx = p.x - BOWL_CX, dz = p.z - BOWL_CZ;
+    const r = Math.hypot(dx, dz);
+    if (r < 0.05 || r > BOWL_R + 0.4) return;
+    const centerFade = smoothstep(BOWL_THROAT_R, BOWL_THROAT_R + 0.85, r);
+    const rimFade = 1 - smoothstep(BOWL_R - 0.6, BOWL_R, r) * 0.6;
+    const tx = -dz / r, tz = dx / r;
+    const vt = v.x * tx + v.z * tz;
+    const k = bowlSlope(r);
+    const inv = 1 / Math.sqrt(1 + k * k);
+    const vOrb = Math.sqrt(GRAV * r * k * inv * inv);
+    if (vt < 0.86 * vOrb) {
+      const a = accel * centerFade * rimFade * h;
+      v.x += tx * a; v.z += tz * a;
+    }
+    const d = 1 - drag * centerFade * h;
+    v.x -= tx * vt * (1 - d);
+    v.z -= tz * vt * (1 - d);
+    const rng = race.rng || Math.random;
+    v.x += (rng() - 0.5) * agit * h;
+    v.z += (rng() - 0.5) * agit * h;
+  };
+  const inChute = (p) => p.y < CHUTE_TOP && p.y > BOWL_RIM_Y + 0.05 && Math.abs(p.x) < CH + 0.3 && Math.abs(p.z - ZC) < ZW + 0.25;
+  const tierAtY = (y) => clamp(Math.round((RAMP_TOP - y) / PITCH), 0, N_TIERS - 1);
+
+  // ------------------------------------------------------------------ spawn grid in the launch bay
+  const COLS = 12, COL_STEP = 0.62, ROW_STEP = 0.62;
 
   const course = {
     id: 'pinball',
     name: '소행성 핀볼',
     nameEn: 'Asteroid Pinball',
     emoji: '☄️',
-    gravity: 10,
-    maxTime: 80,
-    maxSpeed: 16,
-    bounds: { min: [-4.6, -9.2, -3.6], max: [4.6, 7.0, 4.6] },
-    center: [0, -1.0, 0.4],
-    view: { fitW: 9.4, fitH: 15.8, center: [0, -1.0, 0.45] },
+    gravity: GRAV,
+    maxTime: 125,
+    maxSpeed: 14,
+    bounds: { min: [-4.9, BOWL_THROAT_Y - 1.8, -3.6], max: [4.9, 4.0, BOWL_CZ + BOWL_R + 0.6] },
+    center: [0, V[1] * 12.45, V[2] * 12.45],
+    view: { fitW: 9.8, fitH: 25.2, center: [0, V[1] * 12.45, V[2] * 12.45], tilt: BETA },
     camera: {
       follow(p) {
         const d = 8.6, up = -1.4, look = 1.5;
@@ -134,58 +344,67 @@ export function buildPinballCourse() {
           target: [p.x + V[0] * look, p.y + V[1] * look, p.z + V[2] * look],
         };
       },
-      orbit: { target: [0, -1.0, 0.4], azimuth: 0.32, elevation: 0.18 },
-      top: { pos: [0, -1.0, 26], target: [0, -1.0, 0.45] },
+      orbit: { target: [0, V[1] * 12.45, V[2] * 12.45], azimuth: 0.32, elevation: 0.18 },
+      top: { pos: [0, -10, 26], target: [0, V[1] * 12.45, V[2] * 12.45] },
     },
-    solids,
-    pads, pegs, spinners,
+    solids, pads, pegs, spinners, tiers, bowl: { rimR: BOWL_R, rimY: BOWL_RIM_Y, throatR: BOWL_THROAT_R, throatY: BOWL_THROAT_Y, cx: BOWL_CX, cz: BOWL_CZ },
     spawn(i, n, weight, rng, idle) {
-      const COLS = 11, colStep = 0.68, rowStep = 0.68;
       const cols = Math.min(COLS, n);
       const slot = slotOrder(course, i, n, rng, idle);
       const r = Math.floor(slot / cols);
       const c = slot % cols;
       const inRow = Math.min(cols, n - r * cols);
-      const rowStart = -((inRow - 1) * colStep) / 2;
-      let u = rowStart + c * colStep;
-      let v = 0.95 + r * rowStep;
+      const rowStart = -((inRow - 1) * COL_STEP) / 2;
+      let u = rowStart + c * COL_STEP;
+      let v = 0.72 + r * ROW_STEP;
       if (!idle) { u += (rng() - 0.5) * 0.03; v += (rng() - 0.5) * 0.03; }
       u = clamp(u, -(HALF_U - 0.35), HALF_U - 0.35);
       const pos = W(u, v, 0.305);
       let vel = [0, 0, 0];
       if (!idle) {
         const wf = clamp(1 + 0.09 * (weight - 1), 0.8, 1.5);
-        const vd = (0.55 + rng() * 1.5) * wf;
-        const vs = (rng() - 0.5) * 1.1;
-        vel = [
-          U[0] * vs + V[0] * vd,
-          U[1] * vs + V[1] * vd,
-          U[2] * vs + V[2] * vd,
-        ];
+        const vd = (0.55 + rng() * 1.2) * wf;
+        const vs = (rng() - 0.5) * 0.9;
+        vel = [U[0] * vs + V[0] * vd, U[1] * vs + V[1] * vd, U[2] * vs + V[2] * vd];
       }
       return { pos, vel };
     },
-    forces(ball, h) {
+    forces(ball, h, race) {
       const p = ball.body.position;
+      const vel = ball.body.velocity;
+      if (p.y > BOWL_RIM_Y + 0.05 && vel.y > 3.8) vel.y = 3.8;
+      if (inBowl(p)) { bowlSwirl(p, vel, h, race, 6.5, 1.5, 1.4); return; }
       const [u, v] = toUV(p);
-      // keep marbles hugging the tilted board (no launch-offs from spinner pinches)
-      const vel0 = ball.body.velocity;
-      const vh = vel0.x * N[0] + vel0.y * N[1] + vel0.z * N[2];
-      if (vh > 1.5) {
-        const ex = vh - 1.5;
-        vel0.x -= N[0] * ex; vel0.y -= N[1] * ex; vel0.z -= N[2] * ex;
+      const hh = toH(p);
+      // keep marbles hugging the tilted board (no launch-offs from spinner / bumper pinches)
+      const vh = vel.x * N[0] + vel.y * N[1] + vel.z * N[2];
+      if (vh > 0.35) {
+        const ex = vh - 0.35;
+        vel.x -= N[0] * ex; vel.y -= N[1] * ex; vel.z -= N[2] * ex;
       }
-      if (v < 6.5 || v > 14.2) return;
-      for (let i = 0; i < pads.length; i++) {
-        const pd = pads[i];
-        if (u >= pd.u0 && u <= pd.u1 && v >= pd.v0 && v <= pd.v1) {
-          const vel = ball.body.velocity;
-          const vd = vel.x * V[0] + vel.y * V[1] + vel.z * V[2];
-          if (vd < pd.cap) {
-            const a = pd.accel * h;
-            vel.x += V[0] * a; vel.y += V[1] * a; vel.z += V[2] * a;
-            ball.boostFlag = true;
+      if (v < 0 || v > V_END + 0.5) return;
+      // zone boost pads
+      if (Math.abs(hh) < 0.8) {
+        const sp2 = vel.x * vel.x + vel.y * vel.y + vel.z * vel.z;
+        for (let i = 0; i < pads.length; i++) {
+          const pd = pads[i];
+          if (u >= pd.u0 && u <= pd.u1 && v >= pd.v0 && v <= pd.v1) {
+            const vd = vel.x * V[0] + vel.y * V[1] + vel.z * V[2];
+            if (vd < pd.cap && sp2 < 64) {
+              const a = pd.accel * h;
+              vel.x += V[0] * a; vel.y += V[1] * a; vel.z += V[2] * a;
+              ball.boostFlag = true;
+            }
           }
+        }
+      }
+      // switchback chute (world-space): small downhill assist so marbles never dither on a lip
+      if (inChute(p)) {
+        const k = tierAtY(p.y);
+        const T = tiers[k];
+        if (T && Math.abs(p.y - T.cy) < 1.1) {
+          const vd = vel.x * T.lx[0] + vel.y * T.lx[1];
+          if (vd < 1.6) { vel.x += T.lx[0] * 2.6 * h; vel.y += T.lx[1] * 2.6 * h; }
         }
       }
     },
@@ -193,16 +412,38 @@ export function buildPinballCourse() {
       const p = ball.body.position;
       const v = ball.body.velocity;
       const rng = race.rng || Math.random;
+      ball.body.angularVelocity.set(0, 0, 0);
+      if (inBowl(p)) {
+        const dx = p.x - BOWL_CX, dz = p.z - BOWL_CZ;
+        const r = Math.hypot(dx, dz) || 1;
+        const tx = -dz / r, tz = dx / r;
+        v.x += tx * 1.1 - (dx / r) * (2.3 + attempt * 0.7);
+        v.z += tz * 1.1 - (dz / r) * (2.3 + attempt * 0.7);
+        v.y -= 1.2;
+        if (attempt >= 3) { p.x *= 0.8; p.z = BOWL_CZ + dz * 0.8; v.y -= 1.4; }
+        return;
+      }
       const [u, vv] = toUV(p);
-      const push = 2.8 + attempt * 0.9;
-      const side = (rng() - 0.5) * (1.8 + attempt * 0.5);
+      if (inChute(p)) {
+        const k = tierAtY(p.y);
+        const T = tiers[k];
+        const push = 2.2 + attempt * 0.8;
+        const side = p.z > ZC + 0.05 ? -1 : p.z < ZC - 0.05 ? 1 : (rng() < 0.5 ? -1 : 1);
+        v.x += T.lx[0] * push; v.y += T.lx[1] * push - 0.6; v.z += side * (1.8 + attempt * 0.5);
+        if (attempt >= 3) {
+          p.set(T.cx + T.lx[0] * 0.4, T.cy + 0.35, ZC + side * 0.6);
+          v.set(T.lx[0] * 1.8, T.lx[1] * 1.8, 0);
+        }
+        return;
+      }
+      const push = 2.2 + attempt * 0.8;
+      const side = (rng() - 0.5) * (1.6 + attempt * 0.4);
       v.x += V[0] * push + U[0] * side;
       v.y += V[1] * push;
       v.z += V[2] * push;
       if (attempt >= 3) {
-        // hop down the board a little and toward the centre channel
         const nu = clamp(u * 0.6, -(HALF_U - 0.5), HALF_U - 0.5);
-        const nv = clamp(vv + 0.55, 0.8, BOARD_LEN - 0.4);
+        const nv = clamp(vv + 0.6, 0.9, V_END - 0.5);
         const q = W(nu, nv, 0.45);
         p.set(q[0], q[1], q[2]);
         v.set(V[0] * 1.5, V[1] * 1.5, V[2] * 1.5);
@@ -211,25 +452,58 @@ export function buildPinballCourse() {
     rescue(ball) {
       const p = ball.body.position;
       const v = ball.body.velocity;
-      const [u, vv] = toUV(p);
-      if (vv > 15.6) {
-        const q = W(0, 15.95, 0.32);
-        p.set(q[0], q[1], q[2]);
-      } else {
-        const q = W(clamp(u, -2.5, 2.5), clamp(vv - 0.5, 0.8, 15.2), 0.5);
-        p.set(q[0], q[1], q[2]);
-      }
-      v.set(V[0] * 1.6, V[1] * 1.6, V[2] * 1.6);
       ball.body.angularVelocity.set(0, 0, 0);
+      if (p.y < BOWL_THROAT_Y - 0.2) {
+        p.set(BOWL_CX + (Math.random() - 0.5) * 0.3, BOWL_THROAT_Y - 0.5, BOWL_CZ + (Math.random() - 0.5) * 0.3);
+        v.set(0, -2.2, 0);
+        return;
+      }
+      if (p.y < BOWL_RIM_Y + 0.15) {
+        const th = Math.atan2(p.z - BOWL_CZ, p.x - BOWL_CX);
+        const rr = 2.5;
+        p.set(BOWL_CX + Math.cos(th) * rr, bowlY(rr) + 0.4, BOWL_CZ + Math.sin(th) * rr);
+        v.set(-Math.sin(th) * 3.0, 0, Math.cos(th) * 3.0);
+        return;
+      }
+      const [u, vv] = toUV(p);
+      if (inChute(p) || p.y < CHUTE_TOP) {
+        const k = tierAtY(Math.min(p.y, CHUTE_TOP - 0.1));
+        const T = tiers[k];
+        p.set(T.cx, T.cy + 0.4, ZC);
+        v.set(T.lx[0] * 1.6, T.lx[1] * 1.6, 0);
+        return;
+      }
+      const nu = clamp(u % 6, -2.5, 2.5), nv = clamp(vv - 0.4, 0.9, V_END - 0.4);
+      const q = W(nu, nv, 0.5);
+      p.set(q[0], q[1], q[2]);
+      v.set(V[0] * 1.6, V[1] * 1.6, V[2] * 1.6);
     },
     finish(p) {
-      const [u, v] = toUV(p);
-      return (v > 15.92 && Math.abs(u) < 1.4) || v > 16.75;
+      return p.y < FIN_Y && Math.hypot(p.x - BOWL_CX, p.z - BOWL_CZ) < 2.2;
     },
     progress(p) {
+      const total = V_END + (RAMP_TOP - BOWL_THROAT_Y);
+      if (inChute(p) || p.y <= BOWL_RIM_Y + 0.25) {
+        return clamp((V_END + (V[1] * V_END - p.y)) / total, 0, 1);
+      }
       const [, v] = toUV(p);
-      return clamp(v / 15.9, 0, 1);
+      return clamp(v / total, 0, 1);
     },
   };
   return course;
+}
+
+// rotate a vector by a quaternion (helper for world-space spin axes)
+function qRotV(q, v) {
+  const [x, y, z, w] = q;
+  const [vx, vy, vz] = v;
+  const ix = w * vx + y * vz - z * vy;
+  const iy = w * vy + z * vx - x * vz;
+  const iz = w * vz + x * vy - y * vx;
+  const iw = -x * vx - y * vy - z * vz;
+  return [
+    ix * w + iw * -x + iy * -z - iz * -y,
+    iy * w + iw * -y + iz * -x - ix * -z,
+    iz * w + iw * -z + ix * -y - iy * -x,
+  ];
 }
