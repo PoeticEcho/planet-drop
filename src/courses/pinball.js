@@ -8,12 +8,18 @@
 // v3: doubled — four board zones (A Upper Bumper Field, B Spinner & Split Gates, C Asteroid
 // Corridor, D Outer Plinko Field, joined by four funnel necks) and a 12-tier switchback chute;
 // wormholes only hop from the last neck / board end into the first tiers (~110–135 s sim).
+// v4: 셔터 에어록 (timed gate at neck N2) · 시소 저울 (tilting plank replacing chute tier 7) ·
+// 점프 패드 (4 kick pads at the Zone A / Zone D exits) · 링 범퍼 (two bumper rings) ·
+// theme-coloured switchback tiers + glowing stage labels.
 import { qFromBasis, qAxisAngle, qMul, clamp, smoothstep } from '../core/qmath.js';
 import { slotOrder } from '../core/slotperm.js';
 import {
   layoutRng, jit, sign, pick, quatFacing, addGravityField, addWormhole,
   bladeSpinnerSolid, sweeperSolid, bumperDiscSolid,
 } from './gimmicks.js';
+import {
+  ensureHost, seesawStage, shutterGateStage, jumpPad, ringBumper, stageLabel, STAGE_THEME,
+} from './stages.js';
 
 export function buildPinballCourse({ layoutSeed = 0 } = {}) {
   const lrng = layoutRng('pinball', layoutSeed);
@@ -49,12 +55,14 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
   const ZW = 1.35;                 // chute half depth (z)
   const RAMP_TOP = V[1] * V_END - 0.95;
   const PITCH = 1.45, DROP = 0.65, SPAN = 5.6, N_TIERS = 12;
+  const PIN_SEESAW_TIER = 7;            // v4: this chute tier is the seesaw bridge
+  const TIER_THEME = ['#ff5a3d', '#ffd166', '#8affc1', '#5ee7ff', '#b388ff', '#ff5fd2'];
   const CHUTE_TOP = RAMP_TOP + 1.45;   // chute walls reach above the board tail so fast exits cannot fly over
 
   const solids = [];
   const gravityFields = [];
   const wormholes = [];
-  const gHost = { solids, gravityFields, wormholes };
+  const gHost = ensureHost({ solids, gravityFields, wormholes });
 
   // ------------------------------------------------------------------ board slab + rails
   solids.push({
@@ -95,6 +103,7 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
   addNeck(N2.v0, N2.v1, N2.gap);
   addNeck(N3.v0, N3.v1, N3.gap);
   addNeck(N4.v0, N4.v1, N4.gap);
+
 
   // ------------------------------------------------------------------ blade windmill placement (Zone A)
   const bladeA = {
@@ -341,9 +350,19 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
       const nv = [-Math.sin(theta), Math.cos(theta), 0];
       const cx = -dir * (CH - 0.04 - SPAN / 2);
       tiers.push({ k, dir, hy, ly, cy, cx, len, ang, theta, quat, lx, nv });
+      if (k === PIN_SEESAW_TIER) {
+        // v4: 시소 저울 bridge — a hinged plank replaces this tier (tip left or right under load)
+        seesawStage(gHost, {
+          center: [cx, cy + 0.05, ZC], baseQuat: [0, 0, 0, 1], len: SPAN - 0.32, wid: 2 * ZW - 0.22, thick: 0.12,
+          maxTiltDeg: 12, stiff: 28, damp: 6.5, bias: 1.2 * chuteMirror,
+          inertia: 4.2, gEff: GRAV,
+        });
+        stageLabel(gHost, { pos: [CH + 0.9, cy + 0.4, ZC], text: '시소 저울', sub: 'SEESAW BRIDGE', color: '#ffd166', scale: 0.6 });
+        continue;
+      }
       solids.push({
         t: 'box', half: [len / 2, 0.12, ZW - 0.02], pos: [cx, cy, ZC], quat,
-        style: { kind: 'ramp', dir, color: k % 2 ? '#45c9ff' : '#3ee6a8' }, phys: { mat: 'surface' },
+        style: { kind: 'ramp', dir, color: TIER_THEME[k % TIER_THEME.length] }, phys: { mat: 'surface' },
       });
       // deflector peg at mid-ramp (jittered laterally)
       solids.push({
@@ -411,6 +430,39 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
       });
     }
   }
+
+  // ------------------------------------------------------------------ v4 stages (after the v3 layout draws, so the
+  // pinned layoutSeeds keep their exact v3 obstacle layout)
+  // (a) 셔터 에어록 at neck N2 (v 15.0–15.6). Board frame Qb: local x = u, local y = uphill (-V), local z = N.
+  const GATE_V = N2.v1 - 0.08;
+  shutterGateStage(gHost, {
+    base: W(0, GATE_V, 0), frameQuat: Qb,
+    half: [N2.gap / 2 + 0.06, 0.1, 0.62],
+    closedLocal: [0, 0, 0.62], liftLocal: [0, 0, 1], liftDist: 1.35,
+    closedDwell: 4.4 + lrng() * 1.2, openDwell: 1.0 + lrng() * 0.3,
+    initialDwell: 3.8 + lrng() * 1.2, speed: 1.35,
+    behindLocal: [0, 1, 0], queueLen: 1.45, queueNear: 0.14,
+  });
+  // (b) ring bumpers at the Zone A / Zone C exits (marbles bounce off or thread around them)
+  ringBumper(gHost, {
+    center: W(0, 10.08, 0.3), normal: N, tangent: U, ringR: 0.62, count: 6, r: 0.2, kick: 2.4,
+    color: '#ff8fe0', ringColor: '#ffd166', phase: 0.3,
+  });
+  ringBumper(gHost, {
+    center: W(0, 19.42, 0.3), normal: N, tangent: U, ringR: 0.62, count: 6, r: 0.2, kick: 2.4,
+    color: '#8affc1', ringColor: '#ff7ad9', phase: 0.9,
+  });
+  // (c) jump pads at the Zone A / Zone D exits
+  for (const [pu, pv] of [[-1.85, 10.1], [1.85, 10.1], [-1.85, 24.02], [1.85, 24.02]]) {
+    const jp = W(pu, pv, 0.03);
+    jumpPad(gHost, {
+      pos: jp, normal: N, tangent: U, radius: 0.72, up: 1.9 + lrng() * 0.3, side: (lrng() < 0.5 ? -1 : 1) * (1.05 + lrng() * 0.3), cd: 0.9,
+      color: STAGE_THEME.jump.color, glow: STAGE_THEME.jump.glow, seed: lrng(),
+    });
+  }
+  stageLabel(gHost, { pos: W(3.05, 15.5, 1.55), text: '셔터 에어록', sub: 'TIMED FLOOD GATE', color: '#ff8a3d', scale: 0.72 });
+  stageLabel(gHost, { pos: W(-2.9, 10.1, 1.5), text: '점프 패드', sub: 'KICK PADS', color: '#b388ff', scale: 0.66 });
+  stageLabel(gHost, { pos: W(2.9, 19.42, 1.5), text: '링 범퍼', sub: 'BUMPER RING', color: '#ffd166', scale: 0.66 });
 
   // ------------------------------------------------------------------ final vortex bowl under the board tail
   const BOWL_R = 3.85, BOWL_RIM_Y = RAMP_TOP - (N_TIERS - 1) * PITCH - DROP - 0.75, BOWL_THROAT_Y = BOWL_RIM_Y - 2.3;
@@ -546,7 +598,7 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
     nameEn: 'Asteroid Pinball',
     emoji: '☄️',
     gravity: GRAV,
-    maxTime: 220,
+    maxTime: 260,
     maxSpeed: 14,
     bounds: { min: [-4.9, BOWL_THROAT_Y - 1.8, -3.6], max: [4.9, 4.0, BOWL_CZ + BOWL_R + 0.6] },
     center: [0, (0.4 + BOWL_THROAT_Y) / 2, V[2] * MID_V],
@@ -564,6 +616,11 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
     },
     solids, pads, pegs, spinners, tiers,
     gravityFields, wormholes,
+    updaters: gHost.updaters, jumpPads: gHost.jumpPads, tickers: gHost.tickers,
+    held(p) {
+      for (let i = 0; i < gHost.heldChecks.length; i++) if (gHost.heldChecks[i](p)) return true;
+      return false;
+    },
     bowl: { rimR: BOWL_R, rimY: BOWL_RIM_Y, throatR: BOWL_THROAT_R, throatY: BOWL_THROAT_Y, cx: BOWL_CX, cz: BOWL_CZ },
     spawn(i, n, weight, rng, idle) {
       const cols = Math.min(COLS, n);
@@ -658,6 +715,16 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
       v.x += V[0] * push + U[0] * side;
       v.y += V[1] * push;
       v.z += V[2] * push;
+      if (attempt >= 4) {
+        // deep rescue: the marble is wedged in a pocket (splitter notch + boost pad) — drop it
+        // at the mouth of the next funnel neck so it rejoins the regular flow
+        const nk = [N1, N2, N3, N4].find((n) => n.v0 > vv + 0.5);
+        const nvDrop = nk ? nk.v0 + 0.22 : Math.min(V_END - 0.6, vv + 2.4);
+        const q = W(0, nvDrop, 0.45);
+        p.set(q[0], q[1], q[2]);
+        v.set(V[0] * 1.6, V[1] * 1.6, V[2] * 1.6);
+        return;
+      }
       if (attempt >= 3) {
         const nu = clamp(u * 0.6, -(HALF_U - 0.5), HALF_U - 0.5);
         const nv = clamp(vv + 0.6, 0.9, V_END - 0.5);
@@ -666,12 +733,13 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
         v.set(V[0] * 1.5, V[1] * 1.5, V[2] * 1.5);
       }
     },
-    rescue(ball) {
+    rescue(ball, race) {
       const p = ball.body.position;
       const v = ball.body.velocity;
+      const rnd = (race && race.rng) || Math.random;
       ball.body.angularVelocity.set(0, 0, 0);
       if (p.y < BOWL_THROAT_Y - 0.2) {
-        p.set(BOWL_CX + (Math.random() - 0.5) * 0.3, BOWL_THROAT_Y - 0.5, BOWL_CZ + (Math.random() - 0.5) * 0.3);
+        p.set(BOWL_CX + (rnd() - 0.5) * 0.3, BOWL_THROAT_Y - 0.5, BOWL_CZ + (rnd() - 0.5) * 0.3);
         v.set(0, -2.2, 0);
         return;
       }

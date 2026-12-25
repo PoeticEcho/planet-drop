@@ -6,6 +6,7 @@ export class Sound {
     this.master = null;
     this.lastBlip = 0;
     this.lastWarp = 0;
+    this.lastJump = 0;
     this.blipsInWindow = 0;
     this.windowStart = 0;
   }
@@ -72,7 +73,7 @@ export class Sound {
     this.lastBlip = now; this.blipsInWindow++;
     const pitchVar = 1 + ((ballIdx * 37) % 11 - 5) * 0.035;
     const strength = Math.min(1, impact / 7);
-    const bases = { bumper: 620, bumperDisc: 900, sweeper: 430, peg: 760, spinner: 520, asteroid: 300, surface: 240, ramp: 250, board: 230, rail: 340, funnelWall: 380, island: 480, rimWall: 320, solid: 260, hidden: 240 };
+    const bases = { bumper: 620, bumperDisc: 900, sweeper: 430, peg: 760, spinner: 520, asteroid: 300, surface: 240, ramp: 250, board: 230, rail: 340, funnelWall: 380, island: 480, rimWall: 320, solid: 260, hidden: 240, wheel: 430, seesaw: 300, shutterGate: 540, shutterPost: 320, ringBumper: 700 };
     const base = (bases[tag] || 260) * pitchVar;
     if (tag === 'bumper' || tag === 'bumperDisc' || tag === 'sweeper' || tag === 'peg' || tag === 'spinner' || tag === 'asteroid' || tag === 'island') {
       this._tone({ freq: base, slideTo: base * (tag === 'bumperDisc' ? 1.6 : 1.45), type: 'triangle', dur: tag === 'bumperDisc' ? 0.14 : 0.11, gain: 0.05 + strength * 0.07 });
@@ -95,6 +96,16 @@ export class Sound {
     this._noise({ dur: 0.34, gain: 0.055, from: 3000, to: 420 });
     this._tone({ freq: 1240, slideTo: 210, type: 'sine', dur: 0.3, gain: 0.085 });
     this._tone({ freq: 1860, slideTo: 540, type: 'triangle', dur: 0.17, gain: 0.035, delay: 0.02 });
+  }
+
+  // v4 jump pad: quick springy bounce chirp (throttled so a pile of kicks stays soft)
+  jump() {
+    if (!this.enabled) return;
+    const now = performance.now();
+    if (now - this.lastJump < 45) return;
+    this.lastJump = now;
+    this._tone({ freq: 320, slideTo: 880, type: 'triangle', dur: 0.13, gain: 0.075 });
+    this._tone({ freq: 640, slideTo: 1420, type: 'sine', dur: 0.09, gain: 0.035, delay: 0.02 });
   }
 
   count(n) {

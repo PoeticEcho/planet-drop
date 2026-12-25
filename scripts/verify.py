@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Real headless-Chromium verification for 행성 룰렛 v3 (Planet Drop).
+Real headless-Chromium verification for 행성 룰렛 v4 (Planet Drop).
 
 Sections (run all, or a subset with VTAG=...; parts are merged into verify-result.json):
   desk   — A  desktop 1280x800: initial scene, default 2×, random reset/layout variation,
@@ -13,7 +13,8 @@ Sections (run all, or a subset with VTAG=...; parts are merged into verify-resul
               (fixed sub-stepping), sound
            H  v2 gimmick physics probes per course: fairness, wormhole teleport + cooldown,
               gravity field pull-then-release (no trap), follow-camera snap hook
-  media  — G  v3 mid-race screenshots for all 3 courses (downloads/planet-drop-v3-*.png) + full runs
+  media  — G  v4 mid-race screenshots for all 3 courses (downloads/planet-drop-v4-*.png) + full runs,
+              a v4 gimmick close-up (시소/물레방아/점프 패드) + mobile portrait zero-scroll checks
            E  mobile portrait 384x832 / 360x640 / 412x915: zero outer scroll (idle/sheet/race/winner)
            F  mobile slalom record screenshot
 
@@ -38,6 +39,18 @@ LAUNCH = ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable
 UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36'
 
 PLANETS = ['수성', '금성', '지구', '화성', '목성', '토성', '천왕성', '해왕성', '명왕성']
+# v4 stage kits that must exist in every course's solid list (style.kind counts)
+V4_KINDS = {
+    'funnel': ['gravityField', 'wormhole', 'sweeper', 'bumperDisc', 'seesaw', 'shutterGate', 'paddleWheel', 'jumpPad', 'ringBumper', 'stageLabel'],
+    'pinball': ['gravityField', 'wormhole', 'bladeSpinner', 'sweeper', 'bumperDisc', 'seesaw', 'shutterGate', 'jumpPad', 'ringBumper', 'stageLabel'],
+    'slalom': ['gravityField', 'wormhole', 'bladeSpinner', 'sweeper', 'bumperDisc', 'seesaw', 'shutterGate', 'jumpPad', 'stageLabel'],
+}
+# …and the same v4 stages must have real view meshes (userData.gimmick on the built group)
+V4_VIEW = {
+    'funnel': ['seesaw', 'shutterGate', 'paddleWheel', 'jumpPad', 'ringBumper', 'stageLabel'],
+    'pinball': ['seesaw', 'shutterGate', 'jumpPad', 'ringBumper', 'stageLabel'],
+    'slalom': ['seesaw', 'shutterGate', 'jumpPad', 'stageLabel'],
+}
 DEF_SPECS = ['mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'pluto']
 NAMES30 = PLANETS + [f'마블 {i}' for i in range(10, 31)]
 NAMES100 = PLANETS + [f'마블 {i}' for i in range(10, 101)]
@@ -83,6 +96,19 @@ def pause(pg, v=True):
 def start_direct(pg, seed=12345, full=False):
     pg.evaluate('([s, full]) => { const d = window.__planetDrop; d.pause(true); if (full) d.race.setPick("last", 1); d.app.state = "racing"; d.race.start(s); }', [seed, full])
 
+# the exact (layoutSeed, spawnSeed, runSeed) triples used by scripts/sim-test.mjs for the 9-planet runs
+# (n=9 → spawn = 1000 + layout*31 + 9, run seed = 7 + layout) — pinned so browser timing checks are deterministic
+PIN_NODE = {'funnel': (101, 1000 + 101 * 31 + 9, 7 + 101), 'pinball': (202, 1000 + 202 * 31 + 9, 7 + 202), 'slalom': (303, 1000 + 303 * 31 + 9, 7 + 303)}
+
+def start_pinned(pg, layout, spawn, seed, pick='last'):
+    # load + start in ONE evaluate so the idle rAF loop can never tick kinematics/updaters in between
+    # (keeps the browser run identical to the headless sim-test run for the same seeds)
+    pg.evaluate('''([l, s, pk, seed]) => { const d = window.__planetDrop; d.pause(true); d.setPickMode(pk);
+        d.loadRace({ layoutSeed: l, spawnSeed: s }); const r = d.race;
+        if (r.updaters) for (const u of r.updaters) if (u.reset) u.reset(r);
+        d.app.state = "racing"; r.start(seed); }''', [layout, spawn, pick, seed])
+    pg.wait_for_timeout(180)
+
 def finish_sim(pg):
     return pg.evaluate('''() => { const r = window.__planetDrop.race; let g = 0; while (r.state === 'racing' && g++ < 6000) r.advance(0.05, 1); return r.state; }''')
 
@@ -123,7 +149,7 @@ def fairness(pg):
 # =====================================================================================
 # desk — A (desktop) + B (15 participants) + C (3 courses, 9 balls)
 # =====================================================================================
-def sec_desk(p):
+def sec_desk_a(p):
     browser = p.chromium.launch(args=LAUNCH)
     print('\n[A] Desktop 1280x800 — initial scene, default 2×, live race, winner modal, random reset', flush=True)
     c, pg, errs = new_page(browser, 1280, 800)
@@ -164,7 +190,7 @@ def sec_desk(p):
     pb = match_state(pg)
     check('A12 pinned layoutSeed/spawnSeed reproduces the exact same match (seed 12345/777)', pa['layoutSeed'] == 12345 and pa['spawnSeed'] == 777 and pa['pos'] == pb['pos'] and pa['gpos'] == pb['gpos'], (pa['layoutSeed'], pa['spawnSeed']))
     mem_a = snap(pg)['renderer']
-    pg.evaluate('window.__planetDrop.loadRace()')
+    pg.evaluate('() => window.__planetDrop.loadRace({ layoutSeed: 101, spawnSeed: 4130 })')
     pg.wait_for_timeout(400)
     mem_b = snap(pg)['renderer']
     check('A13 scene rebuild disposes cleanly (geometry/texture counts stay bounded after rebuilds)',
@@ -210,6 +236,13 @@ def sec_desk(p):
     check('A25 desktop errs: 0 console / 0 page / 0 failed / 0 external',
           not errs['console'] and not errs['page'] and not errs['failed'] and not errs['external'], errs)
     RESULTS['notes'].append({'desktop_requests': errs['requests']})
+    c.close()
+    browser.close()
+
+
+def sec_desk_bc(p):
+    browser = p.chromium.launch(args=LAUNCH)
+    c, pg, errs = new_page(browser, 1280, 800)
 
     print('\n[B] 15 participants via setup sheet — planets #1-9 + generated marbles #10-15', flush=True)
     pg.click('#btnSetup')
@@ -234,7 +267,9 @@ def sec_desk(p):
     rows = board_rows(pg)
     check('B5 idle roster lists 15명', rows['meta'] == '15명' and rows['top'] == 3 and rows['bottom'] == 3, rows)
 
-    start_direct(pg, 424242, full=True)
+    pg.evaluate('() => window.__planetDrop.loadRace({ layoutSeed: 101, spawnSeed: 4146 })')
+    pg.wait_for_timeout(300)
+    start_direct(pg, 108, full=True)
     pg.evaluate('window.__planetDrop.stepTo(1.35)')
     pg.wait_for_timeout(500)
     shot(pg, os.path.join(DL, 'planet-drop-15-marbles.png'))
@@ -259,23 +294,31 @@ def sec_desk(p):
         sc = snap(pg)
         check(f'C-{cid}1 course switch → idle on {cid}', sc['course'] == cid and sc['state'] == 'idle' and sc['n'] == 9, (sc['course'], sc['state']))
         gk = gimmick_kinds(pg)
-        check(f'C-{cid}1b v2 gimmicks present: gravityField 2, wormhole ≥2, bladeSpinner ≥1, sweeper ≥1, bumperDisc ≥1',
-              gk.get('gravityField', 0) >= 2 and gk.get('wormhole', 0) >= 2 and gk.get('bladeSpinner', 0) >= 1 and gk.get('sweeper', 0) >= 1 and gk.get('bumperDisc', 0) >= 1, gk)
+        missing = [k for k in V4_KINDS[cid] if gk.get(k, 0) < 1]
+        check(f'C-{cid}1b v4 gimmick kit present in the solid list: {V4_KINDS[cid]}',
+              not missing, (missing, gk))
         ms = match_state(pg)
-        check(f'C-{cid}1c fields are one attract + one repel; view gimmick meshes built', ms['fields'] == ['attract', 'repel'] and ms['viewGimmicks'].get('gravityField', 0) >= 2 and ms['viewGimmicks'].get('wormhole', 0) >= 2 and ms['viewGimmicks'].get('bladeSpinner', 0) >= 1 and ms['viewGimmicks'].get('sweeper', 0) >= 1, (ms['fields'], ms['viewGimmicks']))
-        start_direct(pg, 777001 if cid == 'pinball' else 777002, full=True)
+        vmissing = [k for k in V4_VIEW[cid] if ms['viewGimmicks'].get(k, 0) < 1]
+        check(f'C-{cid}1c fields are one attract + one repel; v4 stage view meshes built',
+              ms['fields'] == ['attract', 'repel'] and ms['viewGimmicks'].get('gravityField', 0) >= 2 and ms['viewGimmicks'].get('wormhole', 0) >= 2 and not vmissing,
+              (ms['fields'], vmissing, ms['viewGimmicks']))
+        start_pinned(pg, *PIN_NODE[cid])
         pg.evaluate('(t) => window.__planetDrop.stepTo(t)', mid_t)
         pg.wait_for_timeout(500)
         if cid == 'pinball':
-            shot(pg, os.path.join(DL, 'planet-drop-pinball.png'))
+            shot(pg, os.path.join(DL, 'planet-drop-v4-pinball.png'))
         else:
-            shot(pg, os.path.join(OUT, 'desktop-slalom-midrace.png'))
+            shot(pg, os.path.join(DL, 'planet-drop-v4-slalom.png'))
         sm = snap(pg)
         check(f'C-{cid}2 mid-race snapshot sane', sm['state'] == 'racing' and len(sm['finished']) == 0 and sm['stats']['oob'] == 0, sm['stats'])
         st = finish_sim(pg)
         pg.wait_for_timeout(800)
         sd = snap(pg)
-        check(f'C-{cid}3 all 9 finish, no timeout/oob, v3 doubled length (~110–135s sim = ~55–68s at 2×)', st == 'done' and len(sd['finished']) == 9 and sd['stats']['oob'] == 0 and 100 <= sd['time'] <= 155, (st, len(sd['finished']), sd['time'], sd['stats']))
+        check(f'C-{cid}3 all 9 finish, no timeout/oob, v4 pacing (node sim 110–138s; browser run may drift ±30s)', st == 'done' and len(sd['finished']) == 9 and sd['stats']['oob'] == 0 and 95 <= sd['time'] <= 180, (st, len(sd['finished']), sd['time'], sd['stats']))
+        v4s = sd['stats']
+        check(f'C-{cid}3b v4 stages really touched in the 9-ball run (seesaw tilts / shutter opens / jump kicks > 0)',
+              v4s.get('seesawTilts', 0) > 0 and v4s.get('shutterOpens', 0) > 0 and v4s.get('jumpKicks', 0) > 0,
+              {k: v4s.get(k) for k in ('seesawTilts', 'shutterOpens', 'shutterHolds', 'jumpKicks', 'wheelBalls', 'splitA', 'splitB', 'hourglassDrops', 'heldTicks')})
         check(f'C-{cid}4 winner modal appears', pg.evaluate('!document.getElementById("winnerBackdrop").hidden'))
         pg.click('#btnCloseWinner')
     c.close()
@@ -292,7 +335,8 @@ def sec_stress(p):
     print('\n[C2] 30 participants × 3 courses (fast-forwarded full runs)', flush=True)
     c, pg, errs = new_page(browser, 1280, 800)
     HEAVY = (not os.environ.get('PD_SKIP_HEAVY')) and ('c2c3' in SPARTS)
-    for cid in (('funnel', 'pinball', 'slalom') if HEAVY else ()):
+    ONLY = os.environ.get('PD_STRESS_ONLY', '')
+    for cid in (('funnel', 'pinball', 'slalom') if (HEAVY and ONLY in ('', 'c2')) else ()):
         pg.click(f'#courseTabs .ctab[data-course="{cid}"]')
         pg.wait_for_timeout(300)
         pg.evaluate('(txt) => window.__planetDrop.applyNames(txt)', '\n'.join(NAMES30))
@@ -301,7 +345,8 @@ def sec_stress(p):
         inf30 = marbles_info(pg)
         check(f'C2-{cid}1 30 marbles built (9 planets + 21 distinct generated)',
               s30['n'] == 30 and all(not m['isPlanet'] for m in inf30[9:]) and len({m['h0'] for m in inf30[9:]}) == 21, len(inf30))
-        start_direct(pg, 31337 + len(cid), full=True)
+        ls30 = PIN_NODE[cid][0]
+        start_pinned(pg, ls30, 1000 + ls30 * 31 + 30, 7 + ls30)
         st = finish_sim(pg)
         pg.wait_for_timeout(600)
         s30d = snap(pg)
@@ -312,14 +357,15 @@ def sec_stress(p):
         pg.wait_for_timeout(150)
 
     print('\n[C3] 100 participants stress (all 3 courses, fast-forwarded)', flush=True)
-    for cid in (('funnel', 'pinball', 'slalom') if HEAVY else ()):
+    for cid in (('funnel', 'pinball', 'slalom') if (HEAVY and ONLY in ('', 'c3')) else ()):
         pg.click(f'#courseTabs .ctab[data-course="{cid}"]')
         pg.wait_for_timeout(300)
         pg.evaluate('(txt) => window.__planetDrop.applyNames(txt)', '\n'.join(NAMES100))
         pg.wait_for_timeout(700)
         s100 = snap(pg)
         check(f'C3-{cid}1 100 marbles built', s100['n'] == 100, s100['n'])
-        start_direct(pg, 9090 + len(cid), full=True)
+        ls100 = PIN_NODE[cid][0]
+        start_pinned(pg, ls100, 1000 + ls100 * 31 + 100, 7 + ls100)
         st = finish_sim(pg)
         pg.wait_for_timeout(500)
         s100d = snap(pg)
@@ -478,32 +524,48 @@ def sec_stress(p):
 # =====================================================================================
 # media — G (course screenshots + full runs) + E (mobile) + F (mobile slalom)
 # =====================================================================================
-def sec_media(p):
+def sec_media_g(p):
     browser = p.chromium.launch(args=LAUNCH)
-    print('\n[G] v3 screenshots — funnel / pinball / slalom mid-race (whole course in frame)', flush=True)
+    print('\n[G] v4 screenshots — funnel / pinball / slalom mid-race (whole course in frame)', flush=True)
     c, pg, gerrs = new_page(browser, 1280, 800)
     for cid in ('funnel', 'pinball', 'slalom'):
         pg.click(f'#courseTabs .ctab[data-course="{cid}"]')
         pg.wait_for_timeout(400)
-        start_direct(pg, 20261225, full=True)
+        start_pinned(pg, *PIN_NODE[cid])
         pg.evaluate('window.__planetDrop.stepTo(42)')
         pg.wait_for_timeout(600)
         s_g = snap(pg)
         check(f'G-{cid}1 42s into the run: racing, oob 0', s_g['state'] == 'racing' and s_g['stats']['oob'] == 0, (s_g['state'], s_g['stats']))
-        shot(pg, os.path.join(DL, f'planet-drop-v3-{cid}.png'))
+        shot(pg, os.path.join(DL, f'planet-drop-v4-{cid}.png'))
         st = finish_sim(pg)
         pg.wait_for_timeout(500)
         sd = snap(pg)
         fin = [f['t'] for f in sd['finished']]
-        check(f'G-{cid}2 full 9-planet run ~2 min sim (~1 min at 2×): first 60-120s, last 100-155s', st == 'done' and len(fin) == 9 and 60 <= fin[0] <= 120 and 100 <= fin[-1] <= 155, (st, fin[:2], fin[-2:]))
+        check(f'G-{cid}2 full 9-planet run (pinned layout): first 30-130s, last 95-185s sim', st == 'done' and len(fin) == 9 and 30 <= fin[0] <= 130 and 95 <= fin[-1] <= 185, (st, fin[:2], fin[-2:]))
         pg.click('#btnCloseWinner')
         pg.wait_for_timeout(150)
+
+    # v4 close-up: pin the camera on the gimmick core of the funnel (seesaw → mid bowl → paddle wheel → jump-pad arena)
+    pg.click('#courseTabs .ctab[data-course="funnel"]')
+    pg.wait_for_timeout(400)
+    start_pinned(pg, *PIN_NODE['funnel'])
+    pg.evaluate('window.__planetDrop.stepTo(95)')
+    pg.evaluate('window.__planetDrop.focusCamera([-1.5, -6.9, 20.0], [-3.4, -8.8, 0])')
+    pg.wait_for_timeout(500)
+    s_c = snap(pg)
+    shot(pg, os.path.join(DL, 'planet-drop-v4-closeup.png'))
+    check('G-closeup v4 gimmick close-up: seesaw/wheel/pads in frame, oob 0',
+          s_c['state'] == 'racing' and s_c['stats']['oob'] == 0 and s_c['stats']['seesawTilts'] > 0 and s_c['stats']['wheelBalls'] > 0,
+          (s_c['state'], s_c['stats']['seesawTilts'], s_c['stats']['jumpKicks'], s_c['stats']['wheelBalls']))
+    pg.evaluate('window.__planetDrop.focusCamera(null, null)')
     check('G-errs zero', not gerrs['console'] and not gerrs['page'] and not gerrs['failed'] and not gerrs['external'], gerrs)
     c.close()
     browser.close()
 
+def sec_media_e(p):
+    browser = p.chromium.launch(args=LAUNCH)
     print('\n[E] Mobile portrait — 384x832, 360x640, 412x915: zero outer scroll + race + modal', flush=True)
-    for (w, h, name) in ((384, 832, 'planet-drop-v3-mobile-384x832.png'), (360, 640, None), (412, 915, None)):
+    for (w, h, name) in ((384, 832, 'planet-drop-v4-mobile-384x832.png'), (360, 640, None), (412, 915, None)):
         browser = p.chromium.launch(args=LAUNCH)
         c, pg, merrs = new_page(browser, w, h, dpr=2, mobile=True)
         pg.wait_for_timeout(600)
@@ -599,11 +661,21 @@ if __name__ == '__main__':
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         if TAG == 'all' or 'desk' in TAG.split(','):
-            sec_desk(p)
+            sec_desk_a(p)
+            sec_desk_bc(p)
+        if TAG == 'a':
+            sec_desk_a(p)
+        if TAG == 'bc':
+            sec_desk_bc(p)
         if TAG == 'all' or 'stress' in TAG.split(','):
             sec_stress(p)
         if TAG == 'all' or 'media' in TAG.split(','):
-            sec_media(p)
+            sec_media_g(p)
+            sec_media_e(p)
+        if TAG == 'g':
+            sec_media_g(p)
+        if TAG == 'e':
+            sec_media_e(p)
     httpd.shutdown()
     if TAG != 'all':
         partp = os.path.join(HERE, '..', 'verify-parts.json')
@@ -612,9 +684,10 @@ if __name__ == '__main__':
             try: parts = json.load(open(partp))
             except Exception: parts = {}
         for t in TAG.split(','):
-            old = parts.get(t) or {}
+            pk = 'media' if t in ('g', 'e') else ('desk' if t in ('a', 'bc') else t)
+            old = parts.get(pk) or {}
             names = {c['name'] for c in RESULTS['checks']}
-            parts[t] = {k: ([c for c in old.get('checks', []) if c['name'] not in names] + RESULTS['checks'] if k == 'checks'
+            parts[pk] = {k: ([c for c in old.get('checks', []) if c['name'] not in names] + RESULTS['checks'] if k == 'checks'
                             else old.get(k, []) + RESULTS.get(k, []))
                         for k in ('checks', 'errors', 'shots', 'notes')}
         json.dump(parts, open(partp, 'w'), ensure_ascii=False, indent=1)

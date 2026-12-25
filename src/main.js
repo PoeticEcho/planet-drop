@@ -118,6 +118,7 @@ function loadRace(opts = {}) {
 
   app.state = 'idle';
   app.speed = 2;                 // v2: 2× is the default race speed (toggle → 4×)
+  app.focusCam = null;
   updateSpeedButton();
   rig.snap();
   syncMarbles(0, true);
@@ -300,11 +301,19 @@ function resetRace() {
 // ---------------------------------------------------------------- race events
 race.on('impact', (ball, tag, impact, kicked, bodyId) => {
   sound.blip(tag, impact, ball.idx);
-  if (bodyId != null && app.courseView && (tag === 'bumper' || tag === 'asteroid' || tag === 'bumperDisc')) app.courseView.flash(bodyId);
+  if (bodyId != null && app.courseView && (tag === 'bumper' || tag === 'asteroid' || tag === 'bumperDisc' || tag === 'ringBumper')) app.courseView.flash(bodyId);
   if (kicked && app.state === 'racing' && Math.random() < 0.35) {
     const p = ball.body.position;
-    particles.spark([p.x, p.y, p.z], tag === 'bumper' || tag === 'asteroid' || tag === 'bumperDisc' ? '#ff8fe0' : '#7fe9ff', 3, 2.6);
+    particles.spark([p.x, p.y, p.z], (tag === 'bumper' || tag === 'asteroid' || tag === 'bumperDisc' || tag === 'ringBumper') ? '#ff8fe0' : '#7fe9ff', 3, 2.6);
   }
+});
+
+// v4 jump pad kick: short bounce chirp + pad flare + purple sparks
+race.on('jump', (ball, pad) => {
+  sound.jump();
+  if (app.courseView) app.courseView.padPulse(pad);
+  const p = ball.body.position;
+  particles.spark([p.x, p.y, p.z], '#b388ff', 6, 3.4);
 });
 
 // Wormhole warp: ring burst + crisp whoosh + sparks at both portals
@@ -502,6 +511,10 @@ function frame(now) {
     } else { rig.follow = null; rig.setLeader(null); }
   } else { rig.follow = null; rig.setLeader(null); }
   rig.update(dt);
+  if (app.focusCam) {
+    camera.position.set(app.focusCam.pos[0], app.focusCam.pos[1], app.focusCam.pos[2]);
+    camera.lookAt(app.focusCam.target[0], app.focusCam.target[1], app.focusCam.target[2]);
+  }
 
   if (app.state === 'racing') {
     app.boardTimer += dt;
@@ -598,6 +611,8 @@ window.__planetDrop = {
   get camera() { return camera; },
   setCourse, beginRace, resetRace, setCamera, setPickMode,
   loadRace,
+  // verification helper: pin the camera on a stage for a close-up shot (null releases it)
+  focusCamera(pos, target) { app.focusCam = pos ? { pos, target } : null; },
   pause(v) { app.paused = !!v; },
   applyNames(text, opts) { app.nameText = text; loadRace(opts || {}); },
   snapshot() {

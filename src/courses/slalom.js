@@ -8,12 +8,17 @@
 // v3: the course is doubled — 28 stages in two 14-stage halves joined by the mid vortex basin
 // (wide swirling checkpoint) — so a full run takes ~2× the v2 time (~110–135 s sim ≈ 55–68 s at 2×).
 // Gimmicks are spread over both halves; each wormhole only hops 2–3 stages ahead.
+// v4: 셔터 에어록 (1 timed gate), 시소 저울 다리 (2 ramps replaced by hinged planks), 갈림길 듀얼 램프
+// (1 tent splitter → cyan / magenta lanes), 점프 패드 (2 kick pads), section theme colours, stage labels.
 import { qFromBasis, qAxisAngle, qMul, clamp, smoothstep } from '../core/qmath.js';
 import { slotOrder } from '../core/slotperm.js';
 import {
   layoutRng, jit, sign, pick, quatFacing, addGravityField, addWormhole,
   bladeSpinnerSolid, sweeperSolid, bumperDiscSolid,
 } from './gimmicks.js';
+import {
+  ensureHost, seesawStage, shutterGateStage, jumpPad, stageLabel, STAGE_THEME,
+} from './stages.js';
 
 // A swirling funnel basin (surface + rails + orbiting arms) centred at `cx`.
 function addVortex(solids, lrng, {
@@ -128,7 +133,7 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
   const solids = [];
   const gravityFields = [];
   const wormholes = [];
-  const gHost = { solids, gravityFields, wormholes };
+  const gHost = ensureHost({ solids, gravityFields, wormholes });
 
   const startDir = lrng() < 0.5 ? 1 : -1;     // mirror the whole zigzag
   const rampInfo = [];
@@ -175,6 +180,27 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
   const discCandB = [17, 18, 21, 22, 25, 26].filter((k) => k !== e2 && k !== x2 && k !== LAND_K);
   const discKs = [pick(lrng, discCandA), pick(lrng, discCandB)];
 
+  // ---- v4 stage ramps (picked from the ramps no v2/v3 gimmick is using)
+  const v4Taken = new Set([LAND_K, bladeK, bladeL, sweepK1, sweepK2, sweepK3, e1, e2, x1, x2, ...fieldRamps, ...discKs]);
+  if (bladeK2 >= 0) v4Taken.add(bladeK2);
+  const v4Free = [];
+  for (let k = 1; k < N_RAMPS - 1; k++) if (!v4Taken.has(k)) v4Free.push(k);
+  const v4Used = new Set();
+  const pickV4 = (list) => { const c = list.filter((k) => !v4Used.has(k)); if (!c.length) return -1; const v = pick(lrng, c); v4Used.add(v); return v; };
+  const shutterK = pickV4(v4Free.filter((k) => k <= 12));
+  const splitK = pickV4(v4Free.filter((k) => k >= 4));
+  const seeK1 = pickV4(v4Free.filter((k) => k > 13));
+  const seeK2 = pickV4(v4Free.filter((k) => k < 13));
+  const jumpKs = [pickV4(v4Free.filter((k) => k < 13)), pickV4(v4Free.filter((k) => k > 13))];
+  // section themes: 4 colour bands of 7 ramps each (cyan/mint → violet/pink → gold/rose → emerald/indigo)
+  const SEC_THEME = [
+    { a: '#5ee7ff', b: '#8affc1' },
+    { a: '#a78bfa', b: '#ff7ad9' },
+    { a: '#ffd166', b: '#ff9de2' },
+    { a: '#3ee6a8', b: '#7c5cff' },
+  ];
+  const themeOf = (k) => SEC_THEME[Math.min(SEC_THEME.length - 1, Math.floor(k / 7))];
+
   for (let k = 0; k < N_RAMPS; k++) {
     const dir = (k % 2 === 0 ? 1 : -1) * startDir;
     const xHi = -dir * X_WALL;
@@ -193,12 +219,31 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
     R.boost1 = R.boost0 + 1.1 + lrng() * 0.25;
     rampInfo.push(R);
     const P = (d, z = 0, h = 0) => [xHi + lx[0] * d + nv[0] * h, yHi + lx[1] * d + nv[1] * h, z];
+    const thm = themeOf(k);
+    const isSee = k === seeK1 || k === seeK2;
+    const isShutter = k === shutterK;
+    const isSplit = k === splitK;
+    const isJump = jumpKs.includes(k);
+
+    if (isSee) {
+      // v4: 시소 저울 다리 — the ramp slab is replaced by a hinged plank that spans the slot
+      // (the marble's weight tips the plank down under it, then the spring restores the far end)
+      R.kind = 'seesaw';
+      const baseQ = qFromBasis([lx[0], lx[1], 0], [nv[0], nv[1], 0], [0, 0, 1]);
+      seesawStage(gHost, {
+        center: [cx, cy + 0.06, 0], baseQuat: baseQ, len: LR - 0.5, wid: Z_HALF * 2 - 0.12, thick: 0.12,
+        maxTiltDeg: 10 + lrng() * 2.5, stiff: 24 + lrng() * 8, damp: 6 + lrng() * 1.5,
+        bias: sign(lrng) * (0.4 + lrng() * 1.0), inertia: 2.6, gEff: GRAV,
+      });
+      stageLabel(gHost, { pos: [xLo, cy + 1.15, Z_HALF + 0.75], text: '시소 저울', sub: 'SEESAW BRIDGE', color: '#ffd166', scale: 0.6 });
+      continue;
+    }
 
     // ramp slab
     solids.push({
       t: 'box', half: [LR / 2, 0.12, Z_HALF - 0.01],
       pos: [cx, cy, 0], quat,
-      style: { kind: 'ramp', dir, color: k % 2 ? '#5ee7ff' : '#8affc1' },
+      style: { kind: 'ramp', dir, color: k % 2 ? thm.b : thm.a },
       phys: { mat: 'surface' },
     });
     // glowing edge rails along both sides of the ramp
@@ -206,7 +251,7 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
       solids.push({
         t: 'box', collide: false, half: [LR / 2, 0.06, 0.07],
         pos: [cx + nv[0] * 0.19, cy + nv[1] * 0.19, s * (Z_HALF - 0.02)], quat,
-        style: { kind: 'railEdge', color: k % 2 ? '#5ee7ff' : '#8affc1' },
+        style: { kind: 'railEdge', color: k % 2 ? thm.b : thm.a },
       });
     }
     // boost strip near the top of each ramp (position varies per match)
@@ -221,7 +266,49 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
     }
     // stage obstacles: rotating reversal gate / split island (+ pegs on some stages)
     const mod = k % 4;
-    if (k === LAND_K) {
+    if (isShutter) {
+      // v4: 셔터 에어록 — a timed portcullis across the lane (queue up hill, then “우르르!”)
+      R.kind = 'gate';
+      const dGate = 3.55 + jit(lrng, 0.15);
+      shutterGateStage(gHost, {
+        base: [cx, cy, 0], frameQuat: quat,
+        half: [0.12, 0.62, Z_HALF - 0.03],
+        closedLocal: [dGate - LR / 2, 0.12 + 0.62 - 0.04, 0],
+        liftLocal: [0, 1, 0], liftDist: 1.35,
+        closedDwell: 7.0 + lrng() * 1.5, openDwell: 1.0 + lrng() * 0.3,
+        initialDwell: 4.0 + lrng() * 1.5, speed: 1.4,
+        behindLocal: [-1, 0, 0], queueLen: 5.4,
+        color: STAGE_THEME.shutter.color, glow: STAGE_THEME.shutter.glow,
+      });
+      extras[k].push({ d: dGate, r: 0.5 });
+      const lp = P(dGate, 0, 2.0);
+      stageLabel(gHost, { pos: [lp[0], lp[1], Z_HALF + 0.75], text: '셔터 에어록', sub: 'TIMED FLOOD GATE', color: '#ff8a3d', scale: 0.6 });
+    } else if (isSplit) {
+      // v4: 갈림길 듀얼 램프 — tent splitter → cyan (+z) fast lane vs magenta (−z) chaos lane
+      R.kind = 'split';
+      const d0 = 1.55 + jit(lrng, 0.1), d1 = 4.55 + jit(lrng, 0.1);
+      const dm = (d0 + d1) / 2, halfLen = (d1 - d0) / 2;
+      solids.push({ t: 'box', half: [halfLen, 0.26, 0.06], pos: P(dm, 0, 0.26), quat, style: { kind: 'rail', color: '#f4efff' }, phys: { mat: 'rail' } });
+      const roofW = 0.62, roofDrop = 0.42, sl = Math.hypot(roofW, roofDrop), rAng = Math.atan2(roofDrop, roofW);
+      for (const s of [-1, 1]) {
+        solids.push({
+          t: 'box', half: [halfLen, 0.06, sl / 2], pos: P(dm, (s * roofW) / 2, 0.5 - roofDrop / 2),
+          quat: qMul(quat, qAxisAngle(1, 0, 0, s * rAng)),
+          style: { kind: 'ramp', color: s > 0 ? STAGE_THEME.splitFast.color : STAGE_THEME.splitVar.color }, phys: { mat: 'surface' },
+        });
+      }
+      solids.push({
+        t: 'rect', collide: false, pos: P(dm + 0.4, 0.95, 0.035), quat,
+        style: { kind: 'boostStrip', w: 0.95, len: Math.max(0.8, d1 - d0 - 0.6), color: STAGE_THEME.splitFast.color },
+      });
+      solids.push({
+        t: 'rect', collide: false, pos: P(dm - 0.2, -0.95, 0.03), quat,
+        style: { kind: 'boostStrip', w: 0.95, len: Math.max(0.8, d1 - d0 - 0.9), color: STAGE_THEME.splitVar.color },
+      });
+      extras[k].push({ d: dm, r: 0.5 });
+      const lp = P(dm, 0, 1.7);
+      stageLabel(gHost, { pos: [lp[0], lp[1], Z_HALF + 0.75], text: '갈림길 듀얼 램프', sub: 'CYAN FAST · MAGENTA CHAOS', color: '#5ee7ff', scale: 0.6 });
+    } else if (k === LAND_K) {
       // landing ramp just below the mid vortex: keep d≈2.9 clear, paddle sits low on the ramp
       R.kind = 'gate';
       const dm = 4.32 + jit(lrng, 0.07);
@@ -301,6 +388,20 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
     }
 
     // ---- v2: oscillating sweeper block sliding across the lane (before the stage obstacle)
+    if (isJump) {
+      // v4: 점프 패드 — a pair of glowing kick pads mid-ramp
+      const dJ = 2.45 + jit(lrng, 0.15);
+      for (const s of [-1, 1]) {
+        jumpPad(gHost, {
+          pos: P(dJ, s * 0.88, 0.04), normal: [nv[0], nv[1], 0], tangent: [0, 0, 1], radius: 0.55,
+          up: 1.6 + lrng() * 0.3, side: s * (1.0 + lrng() * 0.3), cd: 0.9,
+          color: STAGE_THEME.jump.color, glow: STAGE_THEME.jump.glow, seed: lrng(),
+        });
+      }
+      extras[k].push({ d: dJ, z: 0.88, r: 0.55 });
+      const lp = P(dJ, 0, 1.5);
+      stageLabel(gHost, { pos: [lp[0], lp[1], Z_HALF + 0.75], text: '점프 패드', sub: 'KICK PADS', color: '#b388ff', scale: 0.56 });
+    }
     if (sweepSet.has(k)) {
       const d = 2.05 + lrng() * 0.3;
       const c = P(d, 0, 0.48);
@@ -457,8 +558,9 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
   const ROWS_GATEPEG = [0.42, 1.05, 1.68, 3.62, 4.2, 4.78];
   const ROWS_ISLAND = [0.42, 1.05, 4.62, 5.2];
   const ROWS_ISLANDPEG = [0.42, 1.05, 4.55, 5.12];
+  const ROWS_SPLIT = [0.42, 1.05];
   const Z_COLS = [-1.05, -0.35, 0.35, 1.05];
-  const baseRowsFor = (kind) => (kind === 'gate' ? ROWS_GATE : kind === 'gatepeg' ? ROWS_GATEPEG : kind === 'island' ? ROWS_ISLAND : ROWS_ISLANDPEG);
+  const baseRowsFor = (kind) => (kind === 'seesaw' ? [] : kind === 'split' ? ROWS_SPLIT : kind === 'gate' ? ROWS_GATE : kind === 'gatepeg' ? ROWS_GATEPEG : kind === 'island' ? ROWS_ISLAND : ROWS_ISLANDPEG);
   const rowsFor = (k) => {
     const base = baseRowsFor(rampInfo[k].kind);
     const ex = extras[k];
@@ -486,7 +588,7 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
     nameEn: 'Orbit Slalom',
     emoji: '🛸',
     gravity: GRAV,
-    maxTime: 220,
+    maxTime: 260,
     maxSpeed: 15,
     bounds: { min: [-4.4, V_THROAT_Y - 1.6, -2.0], max: [4.4, 7.4, 2.0] },
     center: [0, centerY, 0],
@@ -500,6 +602,11 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
     },
     solids, rampInfo,
     gravityFields, wormholes,
+    updaters: gHost.updaters, jumpPads: gHost.jumpPads, tickers: gHost.tickers,
+    held(p) {
+      for (let i = 0; i < gHost.heldChecks.length; i++) if (gHost.heldChecks[i](p)) return true;
+      return false;
+    },
     vortex: { rimR: V_RIM_R, rimY: V_RIM_Y, throatR: V_THROAT_R, throatY: V_THROAT_Y },
     midVortex: { cx: MID_CX, rimR: MID_RIM_R, rimY: MID_RIM_Y, throatR: MID_THROAT_R, throatY: MID_THROAT_Y },
     slotCount,
@@ -597,12 +704,13 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
         v.set(R.lx[0] * 1.6, R.lx[1] * 1.6, 0);
       }
     },
-    rescue(ball) {
+    rescue(ball, race) {
       const p = ball.body.position;
       const v = ball.body.velocity;
+      const rnd = (race && race.rng) || Math.random;
       const r = Math.hypot(p.x, p.z);
       if (p.y < V_THROAT_Y - 0.2 || (p.y < V_RIM_Y && r < V_THROAT_R + 0.25)) {
-        p.set((Math.random() - 0.5) * 0.3, V_THROAT_Y - 0.5, (Math.random() - 0.5) * 0.3);
+        p.set((rnd() - 0.5) * 0.3, V_THROAT_Y - 0.5, (rnd() - 0.5) * 0.3);
         v.set(0, -2.5, 0);
       } else if (p.y < V_RIM_Y - 0.02) {
         const th = Math.atan2(p.z, p.x);

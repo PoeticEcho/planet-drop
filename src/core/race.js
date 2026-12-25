@@ -12,6 +12,17 @@ function quatToCannon(q, out) {
   return out;
 }
 
+// v4 stat counters (reset on load and start). v4 gimmicks report interaction counts here so
+// the headless harness can prove each new stage really touches the marbles.
+export function freshStats() {
+  return {
+    impacts: 0, boosts: 0, stuck: 0, rescues: 0, maxSpeed: 0, oob: 0, teleports: 0,
+    fieldTouches: 0, maxFieldDwell: 0, maxWormPerBall: 0,
+    seesawTilts: 0, shutterOpens: 0, shutterHolds: 0, jumpKicks: 0, wheelBalls: 0,
+    splitA: 0, splitB: 0, hourglassDrops: 0, heldTicks: 0,
+  };
+}
+
 export class Race {
   constructor() {
     this.listeners = {};
@@ -37,8 +48,12 @@ export class Race {
     this.layoutSeed = 0;
     this.spawnSeed = 0;
     this.motionClock = 0;
-    this.stats = { impacts: 0, boosts: 0, stuck: 0, rescues: 0, maxSpeed: 0, oob: 0, teleports: 0, fieldTouches: 0, maxFieldDwell: 0, maxWormPerBall: 0 };
+    this.stats = freshStats();
     this.bodyTags = new Map();
+    this.updaters = [];
+    this.jumpPads = [];
+    this.tickers = [];
+    this.bodyBySolid = new Map();
   }
 
   on(type, fn) {
@@ -57,7 +72,7 @@ export class Race {
     this.courseId = course.id;
     this.participants = participants.map((p) => ({ name: p.name, weight: p.weight ?? 1 }));
     this.maxSpeed = course.maxSpeed ?? 16;
-    this.stats = { impacts: 0, boosts: 0, stuck: 0, rescues: 0, maxSpeed: 0, oob: 0, teleports: 0, fieldTouches: 0, maxFieldDwell: 0, maxWormPerBall: 0 };
+    this.stats = freshStats();
     this.result = null;
     this.finishOrder = [];
     this.time = 0;
@@ -65,6 +80,10 @@ export class Race {
     this.state = 'idle';
     this.kinematics = [];
     this.oscillators = [];
+    this.updaters = course.updaters || [];
+    this.jumpPads = course.jumpPads || [];
+    this.tickers = course.tickers || [];
+    this.bodyBySolid = new Map();
     // Fresh random spawn seed on every load / reset unless the caller pins one (tests).
     this.spawnSeed = (opts.spawnSeed ?? Math.floor(Math.random() * 0xffffffff)) >>> 0;
     this.layoutSeed = (course.layoutSeed ?? opts.layoutSeed ?? 0) >>> 0;
@@ -81,7 +100,7 @@ export class Race {
     });
     this.world = world;
     world.broadphase = new C.SAPBroadphase(world);
-    world.solver.iterations = course.solverIterations ?? 8;
+    world.solver.iterations = course.solverIterations ?? 10;
     world.solver.tolerance = 0.002;
     world.defaultContactMaterial.friction = 0.1;
     world.defaultContactMaterial.restitution = 0.3;
@@ -104,12 +123,12 @@ export class Race {
       }));
     // NOTE: friction must stay well below tan(slope) of the gentlest course (≈0.10), otherwise
     // cannon's friction equation can hold a ball statically on a slope instead of letting it roll.
-    cm(mats.ball, mats.surface, 0.06, 0.25);
-    cm(mats.ball, mats.rail, 0.04, 0.30);
-    cm(mats.ball, mats.bumper, 0.04, 0.70);
-    cm(mats.ball, mats.spinner, 0.08, 0.30);
+    cm(mats.ball, mats.surface, 0.06, 0.16);
+    cm(mats.ball, mats.rail, 0.04, 0.18);
+    cm(mats.ball, mats.bumper, 0.04, 0.52);
+    cm(mats.ball, mats.spinner, 0.08, 0.18);
     cm(mats.ball, mats.soft, 0.02, 0.05);
-    cm(mats.ball, mats.ball, 0.03, 0.36);
+    cm(mats.ball, mats.ball, 0.03, 0.10);
 
     // ---- static & kinematic solids from the course description
     for (const s of course.solids) {
@@ -135,6 +154,7 @@ export class Race {
         solid: s,
       };
       if (s.style?.kind) this.bodyTags.set(body.id, s.style.kind);
+      this.bodyBySolid.set(s, body);
       if (s.motion) {
         const m = s.motion;
         if (m.type === 'spin') {
@@ -154,6 +174,10 @@ export class Race {
             axis: [ax[0] / len, ax[1] / len, ax[2] / len],
             amp: m.amp ?? 0.6, freq: m.freq ?? 1.3, phase: m.phase ?? 0,
           });
+        } else if (m.type === 'custom') {
+          // v4: driven every sub-step by an updater registered in course.updaters
+          body.linearDamping = 0;
+          body.angularDamping = 0;
         }
       }
       if (!s.motion) body.updateMassProperties();
@@ -197,6 +221,8 @@ export class Race {
         wormCooldown: 0,
         wormCount: 0,
         fieldDwell: new Float32Array(this.gravityFields.length),
+        padCd: 0,
+        laneFlag: null,
       };
       body.addEventListener('collide', (ev) => this._onBallCollide(ball, ev));
       this.balls.push(ball);
@@ -217,6 +243,7 @@ export class Race {
       b.body.angularVelocity.set(0, 0, 0);
       b.body.sleep();
     }
+    for (const u of this.updaters) if (u.reset) u.reset(this);
     this.state = 'idle';
     return this;
   }
@@ -250,7 +277,7 @@ export class Race {
     this.finishOrder = [];
     this.result = null;
     this.stuckTimer = 0;
-    this.stats = { impacts: 0, boosts: 0, stuck: 0, rescues: 0, maxSpeed: 0, oob: 0, teleports: 0, fieldTouches: 0, maxFieldDwell: 0, maxWormPerBall: 0 };
+    this.stats = freshStats();
     this.speedFactor = 1;
     for (const b of this.balls) {
       const s = this.course.spawn(b.idx, this.balls.length, b.weight, rng, false);
@@ -261,12 +288,15 @@ export class Race {
       b.finishTime = 0;
       b.stuck = 0;
       b.stall = 0;
+      b.noProg = 0;
       b.kickCooldown = 0;
       b.lastProgress = 0;
       b.lastImpactTime = -1;
       b.bumperHits = 0;
       b.wormCooldown = 0;
       b.wormCount = 0;
+      b.padCd = 0;
+      b.laneFlag = null;
       if (b.fieldDwell) b.fieldDwell.fill(0);
       const body = b.body;
       if (!this.world.bodies.includes(body)) this.world.addBody(body);
@@ -287,9 +317,9 @@ export class Race {
   }
 
   // ---------------------------------------------------------------- stepping
-  // In idle we only advance the kinematic spinners / oscillators so the scene stays alive.
+  // In idle we only advance the kinematic spinners / oscillators / v4 updaters so the scene stays alive.
   advanceIdle(dt) {
-    if (!this.kinematics.length && !this.oscillators.length) return;
+    if (!this.kinematics.length && !this.oscillators.length && !this.updaters.length) return;
     const d = Math.min(dt, 0.05);
     this.motionClock += d;
     for (const k of this.kinematics) {
@@ -300,6 +330,7 @@ export class Race {
       q.set(out[0], out[1], out[2], out[3]);
     }
     this._updateOscillators();
+    for (const u of this.updaters) u.step(d, this);
   }
 
   _updateOscillators() {
@@ -383,6 +414,7 @@ export class Race {
     if (ball.wormCooldown > 0) { ball.wormCooldown = Math.max(0, ball.wormCooldown - h); return; }
     const list = this.wormholes;
     if (!list || !list.length) return;
+    if ((ball.wormCount || 0) >= 3) return;   // a marble may warp at most 3 times per race
     const p = ball.body.position;
     const v = ball.body.velocity;
     for (let i = 0; i < list.length; i++) {
@@ -430,11 +462,41 @@ export class Race {
     return 0;
   }
 
+  // v4 jump pads: stepping on a pad flings the ball along the pad normal + sideways (per-ball cooldown).
+  _applyJumpPads(ball, h) {
+    if (ball.padCd > 0) { ball.padCd -= h; return; }
+    const pads = this.jumpPads;
+    if (!pads || !pads.length) return;
+    const p = ball.body.position;
+    for (let i = 0; i < pads.length; i++) {
+      const pd = pads[i];
+      const dx = p.x - pd.pos[0], dy = p.y - pd.pos[1], dz = p.z - pd.pos[2];
+      if (dx * dx + dy * dy + dz * dz > pd.radius * pd.radius) continue;
+      const n = pd.normal;
+      const dn = dx * n[0] + dy * n[1] + dz * n[2];
+      if (dn < -0.25 || dn > 0.9) continue;
+      const t = pd.tangent;
+      const dt = dx * t[0] + dy * t[1] + dz * t[2];
+      const sg = dt >= 0 ? 1 : -1;
+      const v = ball.body.velocity;
+      const kickN = pd.up * (0.85 + 0.3 * (pd.seed ?? 0.5));
+      const kickT = pd.side * sg;
+      v.x += n[0] * kickN + t[0] * kickT;
+      v.y += n[1] * kickN + t[1] * kickT;
+      v.z += n[2] * kickN + t[2] * kickT;
+      ball.padCd = pd.cd;
+      this.stats.jumpKicks++;
+      this._emit('jump', ball, pd);
+      return;
+    }
+  }
+
   _step(h) {
     const course = this.course;
     this.time += h;
     this.motionClock += h;
     this._updateOscillators();
+    for (const u of this.updaters) u.step(h, this);
     const balls = this.balls;
 
     for (let i = 0; i < balls.length; i++) {
@@ -443,6 +505,8 @@ export class Race {
       const body = b.body;
       if (b.kickCooldown > 0) b.kickCooldown -= h;
       course.forces(b, h, this);
+      this._applyJumpPads(b, h);
+      if (this.tickers.length) for (const t of this.tickers) t(b, h, this);
       this._applyGravityFields(b, h);
       // clamp runaway speed
       const v = body.velocity;
@@ -503,7 +567,13 @@ export class Race {
         const moved = Math.hypot(dx, dy, dz);
         const sp = Math.hypot(v.x, v.y, v.z);
         const prog = course.progress(p);
-        if (moved < 0.08 && sp < 0.5) {
+        // v4: marbles queued behind a closed shutter gate are 'held' on purpose — don't nudge them
+        const held = !!(course.held && course.held(p));
+        if (held) {
+          this.stats.heldTicks++;
+          b.stuck = 0;
+          b.stall = 0;
+        } else if (moved < 0.08 && sp < 0.5) {
           b.stuck++;
           this.stats.stuck++;
           if (b.stuck >= 3) this.stats.rescues++;
@@ -520,6 +590,18 @@ export class Race {
           b.stall = 0;
           if (moved > 0.2) b.stuck = 0;
         }
+        // v4 net-progress watchdog: a marble that keeps moving but never advances (pocket /
+        // boost-pad trampoline) gets a strong nudge after 14 s without new progress
+        if (held) b.noProg = 0;
+        else if (prog <= b.lastProgress + 0.004) {
+          b.noProg = (b.noProg || 0) + dtc;
+          if (b.noProg > 14) {
+            b.noProg = 0;
+            this.stats.rescues++;
+            b.stuck = Math.max(b.stuck, 4);
+            course.nudge(b, 4, this);
+          }
+        } else b.noProg = 0;
         if (prog > b.lastProgress) b.lastProgress = prog;
         b.lastCheck.set(p.x, p.y, p.z);
       }
@@ -560,7 +642,8 @@ export class Race {
         // deflect sideways along a given axis (e.g. pegs on a slope) instead of straight back
         const kx = ud.solid.phys.kickAxis;
         const along = (p.x - o.x) * kx[0] + (p.y - o.y) * kx[1] + (p.z - o.z) * kx[2];
-        const sg = Math.abs(along) > 0.02 ? Math.sign(along) : (Math.random() < 0.5 ? -1 : 1);
+        // deterministic tie-break (same run seeds → same run in node and the browser)
+        const sg = Math.abs(along) > 0.02 ? Math.sign(along) : ((ball.idx + Math.floor(this.time * 120)) % 2 ? -1 : 1);
         dx = kx[0] * sg; dy = kx[1] * sg; dz = kx[2] * sg;
       } else {
         dx = p.x - o.x; dy = p.y - o.y; dz = p.z - o.z;

@@ -1,469 +1,418 @@
-// Course 1 — 은하 깔때기 (Galaxy Funnel)
-// A two-stage gravity well: a big swirling upper funnel (orbiting comet arms + glowing
-// bumpers) drops into a second orbiting saucer, which feeds a 7-tier zigzag bounce chute
-// with spinner gates, deflector pegs and side bumpers, ending in a swirling vortex bowl
-// that spirals down into the warp portal.
-// v2: every match is re-modulated from layoutSeed — spinner directions/speeds, bumper and peg
-// jitter, mirrored zigzag chute, gravity fields (attract / repel), a wormhole pair, a tri-blade
-// windmill, an oscillating sweeper block and glowing bumper discs.
-// v3: the course is doubled — the chute is now 20 tiers in two 10-tier halves joined by a
-// mid-course vortex basin (checkpoint with swirl arms + bumper ring), with two wormhole pairs,
-// windmills, sweepers and bumper discs spread over both halves (~110–135 s sim ≈ 55–68 s at 2×).
-import { qFromBasis, qAxisAngle, qMul, clamp, smoothstep } from '../core/qmath.js';
+// Course 1 — 은하 깔때기 v4 (Galaxy Funnel)
+// A stage relay instead of a 20-tier zigzag chute:
+//   상단 와이드 깔때기 (swirl well + comet arms + bumpers)
+//   → 셔터 에어록 (timed guillotine gate: queue, then “우르르!” flood)
+//   → 갈림길 듀얼 루트 (tent splitter → cyan 고속 위험 루트 [boost + sweeper] vs magenta 우회 변수 루트 [3날 바람개비 + 범퍼 클러스터])
+//   → 시소 저울 다리 (load-driven tilting plank, spring restore ±22° — two streams, one balance)
+//   → 중간 소용돌이 보울 (checkpoint swirl + orbit arms + bumpers)
+//   → 우주 물레방아 (ring chamber + 4/5-paddle scoop wheel, direction/speed randomized)
+//   → 점프 패드 아레나 (swirl saucer + 4 kick pads + 2 ring bumpers)
+//   → V자 모래시계 슈트 (V funnel → bounce roof → goal)
+//   → 피날레 골인 깔때기 (final vortex bowl → warp portal)
+// v2 gimmicks kept & re-seeded: gravity fields (attract / repel), 2 wormhole pairs, 3-blade windmill,
+// sweeper block, bumper discs. Every stage is re-modulated by layoutSeed (directions, timing, side,
+// stiffness, colors, phases) so no two matches play the same.
+import { qFromBasis, qAxisAngle, qMul, qRotate, clamp } from '../core/qmath.js';
 import { slotOrder } from '../core/slotperm.js';
 import {
-  layoutRng, jit, sign, pick, shuffled, quatFacing, addGravityField, addWormhole,
+  layoutRng, jit, sign, pick, quatFacing, addGravityField, addWormhole,
   bladeSpinnerSolid, sweeperSolid, bumperDiscSolid,
 } from './gimmicks.js';
-
-function makeWell({ cx = 0, cz = 0, rimR, rimY, throatR, throatY, exp = 0.5, nseg = 28, edges = [0, 0.085, 0.23, 0.46, 0.72, 1.0], gravity = 15 }) {
-  const DR = rimR - throatR, DY = rimY - throatY;
-  const yOf = (r) => throatY + DY * Math.pow(clamp((r - throatR) / DR, 0, 1), exp);
-  const slopeOf = (r) => {
-    if (r <= throatR + 1e-3) return 0;
-    const u = clamp((r - throatR) / DR, 0.02, 1);
-    return (DY * exp * Math.pow(u, exp - 1)) / DR;
-  };
-  const normalAt = (r, c, s) => {
-    const k = slopeOf(r);
-    const n = Math.sqrt(1 + k * k);
-    return [(-k * c) / n, 1 / n, (-k * s) / n];
-  };
-  const pointAt = (r, th, h) => {
-    const c = Math.cos(th), s = Math.sin(th);
-    const N = normalAt(r, c, s);
-    return {
-      pos: [cx + r * c + N[0] * h, yOf(r) + N[1] * h, cz + r * s + N[2] * h],
-      normal: N, tangent: [-s, 0, c],
-    };
-  };
-  const solids = [];
-  for (let b = 0; b < edges.length - 1; b++) {
-    const r0 = throatR + DR * edges[b];
-    const r1 = throatR + DR * edges[b + 1];
-    const y0 = yOf(r0), y1 = yOf(r1);
-    const chord = Math.hypot(r1 - r0, y1 - y0);
-    const ur = (r1 - r0) / chord, uy = (y1 - y0) / chord;
-    const nr = -uy, ny = ur;
-    const rm = (r0 + r1) / 2;
-    const Wf = ((2 * Math.PI * rm) / nseg) * 1.14;
-    for (let i = 0; i < nseg; i++) {
-      const th = ((i + 0.5) * 2 * Math.PI) / nseg;
-      const c = Math.cos(th), s = Math.sin(th);
-      const U = [ur * c, uy, ur * s];
-      const Nv = [nr * c, ny, nr * s];
-      const T = [-s, 0, c];
-      const midY = (y0 + y1) / 2;
-      solids.push({
-        t: 'box',
-        half: [chord / 2 + 0.04, 0.15, Wf / 2],
-        pos: [cx + rm * c + Nv[0] * -0.15, midY + Nv[1] * -0.15, cz + rm * s + Nv[2] * -0.15],
-        quat: qFromBasis(U, Nv, T),
-        style: { kind: 'hidden' },
-        phys: { mat: 'surface' },
-      });
-    }
-  }
-  solids.push({
-    t: 'shell', collide: false,
-    pos: [cx, 0, cz],
-    style: { kind: 'funnelShell', rimR, throatR, rimY, throatY, exp },
-  });
-  return { cx, cz, rimR, rimY, throatR, throatY, exp, DR, DY, g: gravity, yOf, slopeOf, normalAt, pointAt, solids };
-}
-
-function addWellRim(well, { ringRadius, ringY, wallH = 0.68, nseg = 28, wallColor = '#3fc9ff', ringColor = '#5ee7ff', rimGlow = '#ffd166', throatGlow = '#ff5fd2' }) {
-  const solids = well.solids;
-  const { cx, cz } = well;
-  const Ww = ((2 * Math.PI * ringRadius) / nseg) * 1.1;
-  for (let i = 0; i < nseg; i++) {
-    const th = (i * 2 * Math.PI) / nseg;
-    const c = Math.cos(th), s = Math.sin(th);
-    const T = [-s, 0, c];
-    solids.push({
-      t: 'box', half: [Ww / 2, wallH, 0.14],
-      pos: [cx + ringRadius * c, ringY + wallH - 0.12, cz + ringRadius * s],
-      quat: qFromBasis(T, [0, 1, 0], [-c, 0, -s]),
-      style: { kind: 'rimWall', color: wallColor, cx, cz, radius: ringRadius + 0.14 },
-      phys: { mat: 'rail' },
-    });
-  }
-  solids.push({ t: 'torus', collide: false, pos: [cx, ringY + wallH * 2 - 0.1, cz], style: { kind: 'rimRing', radius: ringRadius, tube: 0.07, color: ringColor } });
-  solids.push({ t: 'torus', collide: false, pos: [cx, well.rimY + 0.02, cz], style: { kind: 'rimRing', radius: well.rimR + 0.02, tube: 0.06, color: rimGlow } });
-  solids.push({ t: 'torus', collide: false, pos: [cx, well.throatY + 0.03, cz], style: { kind: 'throatRing', radius: well.throatR + 0.04, tube: 0.08, color: throatGlow } });
-  solids.push({ t: 'disc', collide: false, pos: [cx, well.throatY - 0.05, cz], style: { kind: 'throatGlow', radius: well.throatR * 0.97 } });
-}
-
-function addWellBumpers(well, list, BR, rng) {
-  const centers = [];
-  const solids = well.solids;
-  list.forEach(([r0, deg0], idx) => {
-    const r = r0 + (rng ? jit(rng, 0.06) : 0);
-    const deg = deg0 + (rng ? jit(rng, 7) : 0);
-    const th = (deg * Math.PI) / 180;
-    const c = Math.cos(th), s = Math.sin(th);
-    const Nv = well.normalAt(r, c, s);
-    const pos = [well.cx + r * c + Nv[0] * 0.16, well.yOf(r) + Nv[1] * 0.16, well.cz + r * s + Nv[2] * 0.16];
-    centers.push(pos);
-    solids.push({
-      t: 'sphere', r: BR, pos,
-      style: { kind: 'bumper', r: BR, color: idx % 2 ? '#ff5fd2' : '#ffb347' },
-      phys: { mat: 'bumper', kick: 2.6, tag: 'bumper' },
-    });
-  });
-  return centers;
-}
-
-function addWellArms(well, arms) {
-  const solids = well.solids;
-  for (const a of arms) {
-    const y0 = well.yOf(a.r0), y1 = well.yOf(a.r1);
-    const len = Math.hypot(a.r1 - a.r0, y1 - y0);
-    const ur = (a.r1 - a.r0) / len, uy = (y1 - y0) / len;
-    const nr = -uy, ny = ur;
-    const rm = (a.r0 + a.r1) / 2, ym = (y0 + y1) / 2;
-    const ph = a.phase ?? 0;
-    const cph = Math.cos(ph), sph = Math.sin(ph);
-    const localPos = [rm + nr * a.h, ym + ny * a.h, 0];
-    const shapePos = [localPos[0] * cph + localPos[2] * sph, localPos[1], -localPos[0] * sph + localPos[2] * cph];
-    const baseQ = qFromBasis([ur, uy, 0], [nr, ny, 0], [0, 0, 1]);
-    const shapeQuat = ph ? qMul(qAxisAngle(0, 1, 0, ph), baseQ) : baseQ;
-    solids.push({
-      t: 'box',
-      half: [len / 2, 0.14, 0.2],
-      pos: [well.cx, 0, well.cz],
-      shapePos,
-      shapeQuat,
-      motion: { type: 'spin', axis: [0, 1, 0], speed: a.speed },
-      style: { kind: 'spinner', color: a.color, length: len },
-      phys: { mat: 'spinner', kick: a.kick ?? 0.45, tag: 'spinner' },
-    });
-  }
-}
-
-function wellSwirl(well, ball, h, race, opt = {}) {
-  const p = ball.body.position;
-  const v = ball.body.velocity;
-  const dx = p.x - well.cx, dz = p.z - well.cz;
-  const r = Math.hypot(dx, dz);
-  if (r < 0.05 || r > well.rimR + 0.45) return false;
-  if (p.y < well.throatY - 0.45 || p.y > well.rimY + 1.5) return false;
-  const accel = opt.accel ?? 9, drag = opt.drag ?? 0.55, agit = opt.agit ?? 1.6;
-  const centerFade = smoothstep(well.throatR, well.throatR + 0.85, r);
-  const rimFade = 1 - smoothstep(Math.max(well.throatR + 0.5, well.rimR - 0.55), well.rimR, r) * 0.6;
-  const tx = -dz / r, tz = dx / r;
-  const vt = v.x * tx + v.z * tz;
-  const k = well.slopeOf(r);
-  const inv = 1 / Math.sqrt(1 + k * k);
-  const vOrb = Math.sqrt(well.g * r * k * inv * inv);
-  if (vt < 0.86 * vOrb) {
-    const a = accel * centerFade * rimFade * h;
-    v.x += tx * a; v.z += tz * a;
-  }
-  const d = 1 - drag * centerFade * h;
-  v.x -= tx * vt * (1 - d);
-  v.z -= tz * vt * (1 - d);
-  const rng = race.rng || Math.random;
-  v.x += (rng() - 0.5) * agit * h;
-  v.z += (rng() - 0.5) * agit * h;
-  return true;
-}
+import { makeWell, addWellRim, addWellBumpers, addWellArms, wellSwirl } from './wells.js';
+import {
+  ensureHost, qConj, seesawStage, shutterGateStage, paddleWheelStage, jumpPad, ringBumper,
+  vHopper, stageLabel, addBox, STAGE_THEME,
+} from './stages.js';
 
 export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
   const lrng = layoutRng('funnel', layoutSeed);
-  const GRAV = 11;
+  const GRAV = 7;
+  const host = ensureHost({ solids: [], gravityFields: [], wormholes: [] });
+  const solids = host.solids;
+  const addAt = (q, v, base) => { const r = qRotate(q, v); return [base[0] + r[0], base[1] + r[1], base[2] + r[2]]; };
 
-  // ================================================================ 1) upper galaxy funnel
+  // ================================================================ 1) 상단 와이드 깔때기
   const upper = makeWell({
     rimR: 4.6, rimY: 8.0, throatR: 0.95, throatY: 3.7, exp: 0.5,
     nseg: 28, edges: [0.0, 0.085, 0.23, 0.46, 0.72, 1.0], gravity: GRAV,
   });
-  addWellRim(upper, { ringRadius: upper.rimR + 0.12, ringY: upper.rimY, wallH: 0.82, nseg: 28 });
+  addWellRim(upper, { ringRadius: upper.rimR + 0.12, ringY: upper.rimY, wallH: 1.12, nseg: 28 });
   const upperBumpers = addWellBumpers(upper, [
-    [3.8, 25], [3.72, 115], [3.85, 205], [3.78, 295],
-    [2.9, 68], [2.86, 158], [2.92, 248], [2.88, 338],
+    [3.45, 25], [3.4, 115], [3.48, 205], [3.42, 295],
+    [2.78, 68], [2.74, 158], [2.8, 248], [2.76, 338],
     [2.05, 40], [2.0, 130], [2.08, 220], [2.02, 310],
   ], 0.4, lrng);
-  // upper comet arms — random spin directions, speeds and starting phases
   addWellArms(upper, [
     { r0: 2.5, r1: 3.95, h: 0.5, speed: sign(lrng) * (0.8 + lrng() * 0.3), color: pick(lrng, ['#5ee7ff', '#8affc1', '#a78bfa']), phase: lrng() * Math.PI * 2 },
     { r0: 1.75, r1: 3.0, h: 0.5, speed: sign(lrng) * (1.0 + lrng() * 0.4), color: pick(lrng, ['#ff7ad9', '#ffb347', '#ffd166']), phase: lrng() * Math.PI * 2 },
     { r0: 1.05, r1: 2.0, h: 0.5, speed: sign(lrng) * (1.35 + lrng() * 0.4), color: pick(lrng, ['#ffd166', '#5ee7ff', '#ff7ad9']), phase: lrng() * Math.PI * 2 },
   ]);
 
-  // ================================================================ 2) second orbiting saucer (offset)
-  const SCX = -2.0;
-  const saucer = makeWell({
-    cx: SCX, cz: 0, rimR: 3.3, rimY: 3.35, throatR: 0.9, throatY: 1.72, exp: 0.5,
-    nseg: 24, edges: [0.0, 0.12, 0.32, 0.6, 1.0], gravity: GRAV,
+  // ================================================================ 2) 셔터 에어록 (timed airlock ramp)
+  const AIR_TOP_X = -2.6, AIR_BOT_X = 2.9, AIR_TOP_Y = 3.02, AIR_BOT_Y = 2.10;
+  const airLen = Math.hypot(AIR_BOT_X - AIR_TOP_X, AIR_TOP_Y - AIR_BOT_Y);
+  const airAng = Math.atan2(AIR_TOP_Y - AIR_BOT_Y, AIR_BOT_X - AIR_TOP_X);
+  const airC = [(AIR_TOP_X + AIR_BOT_X) / 2, (AIR_TOP_Y + AIR_BOT_Y) / 2, 0];
+  const airQ = qAxisAngle(0, 0, 1, -airAng);
+  const airQi = qConj(airQ);
+  const AIR_Z = 1.38;
+  const airDown = qRotate(airQ, [1, 0, 0]);     // downhill unit vector (toward +x)
+  addBox(host, [airLen / 2, 0.12, AIR_Z], airC, airQ, { kind: 'ramp', color: STAGE_THEME.shutter.color }, { mat: 'surface' });
+  for (const s of [-1, 1]) {
+    addBox(host, [airLen / 2 + 0.08, 0.46, 0.09], addAt(airQ, [0, 0.34, s * (AIR_Z + 0.08)], airC), airQ, { kind: 'rail', color: '#ffb37a' }, { mat: 'rail' });
+  }
+  addBox(host, [0.12, 0.52, AIR_Z + 0.16], addAt(airQ, [-airLen / 2 - 0.1, 0.42, 0], airC), airQ, { kind: 'rail', color: '#ffd166' }, { mat: 'rail' });
+  const gateD = 3.85 + jit(lrng, 0.15);           // down-slope distance from the ramp's top end
+  const airGate = shutterGateStage(host, {
+    base: airC, frameQuat: airQ,
+    half: [0.13, 0.78, AIR_Z + 0.06],
+    closedLocal: [-airLen / 2 + gateD, 0.12 + 0.78 - 0.04, 0],
+    liftLocal: [0, 1, 0], liftDist: 1.4,
+    closedDwell: 15.0 + lrng() * 2.0, openDwell: 0.9 + lrng() * 0.3,
+    initialDwell: 25.0 + lrng() * 2.0, speed: 1.35, behindLocal: [-1, 0, 0], queueLen: 6.2,
   });
-  addWellRim(saucer, { ringRadius: saucer.rimR + 0.12, ringY: saucer.rimY, wallH: 0.85, nseg: 24, ringColor: '#ffd166', rimGlow: '#5ee7ff', throatGlow: '#ff7ad9' });
-  addWellBumpers(saucer, [
-    [2.55, 45], [2.52, 135], [2.58, 225], [2.5, 315],
-  ], 0.32, lrng);
-  // saucer petals: 2 or 3 arms (per-match variation)
-  const saucerArmCount = lrng() < 0.55 ? 2 : 3;
-  const saucerDir = sign(lrng);
-  const saucerBaseSpeed = 0.95 + lrng() * 0.3;
-  const saucerPhase0 = lrng() * Math.PI * 2;
-  const saucerArms = [];
-  for (let i = 0; i < saucerArmCount; i++) {
-    saucerArms.push({
-      r0: 0.95, r1: 3.05, h: 0.42,
-      speed: saucerDir * saucerBaseSpeed * (1 + (lrng() - 0.5) * 0.12),
-      color: ['#ffb347', '#5ee7ff', '#ff7ad9', '#a78bfa'][i % 4],
-      phase: saucerPhase0 + (i * 2 * Math.PI) / saucerArmCount,
-    });
-  }
-  addWellArms(saucer, saucerArms);
-  // throat collar: guides marbles from the saucer throat straight down onto the chute's top ramp
-  {
-    const NCOL = 16, rCol = 1.04;
-    const Wc = ((2 * Math.PI * rCol) / NCOL) * 1.15;
-    for (let i = 0; i < NCOL; i++) {
-      const th = (i * 2 * Math.PI) / NCOL;
-      const c = Math.cos(th), s = Math.sin(th);
-      const T = [-s, 0, c];
-      saucer.solids.push({
-        t: 'box', half: [Wc / 2, 0.22, 0.1],
-        pos: [SCX + rCol * c, 1.68, rCol * s],
-        quat: qFromBasis(T, [0, 1, 0], [-c, 0, -s]),
-        style: { kind: 'rail', color: '#ffd166' },
-        phys: { mat: 'rail' },
-      });
-    }
-  }
 
-  // ================================================================ 3) 18-tier zigzag bounce chute
-  // v3: two 9-tier halves separated by a mid-course vortex basin (checkpoint) that catches the
-  // balls from tier 8, swirls them around and drops them through its throat onto tier 9.
-  const CX = -2.0;
-  const WALL_Z = 1.35;
-  const CHALF = 3.4;
-  const RAMP_TOP = 1.0, PITCH = 1.45, DROP = 0.65, SPAN = 5.6;
-  const N_RAMPS = 20;
-  const MID_K = 9;            // last ramp of the upper half (0..9)
-  const GAP_MID = 3.2;        // vertical break holding the mid vortex basin
-  const yTopOf = (k) => RAMP_TOP - k * PITCH - (k > MID_K ? GAP_MID : 0);
-  const lastYLo = yTopOf(N_RAMPS - 1) - DROP;
-  const midRimY = yTopOf(MID_K) - DROP - 0.4;          // mid basin rim
-  const midThroatY = midRimY - 2.55;                   // mid basin throat
-  const finRimY = lastYLo - 0.4;                       // final bowl rim
-  const finThroatY = finRimY - 2.6;                    // final bowl throat
-  const chuteTop = 1.6, chuteBot = finThroatY - 0.45;
-  const chMidY = (chuteTop + chuteBot) / 2;
-  const chHalfY = (chuteTop - chuteBot) / 2;
-  const solids = upper.solids;
-  // (saucer is pushed into the same list by reference)
-  const chuteSolids = [];
-  chuteSolids.push({ t: 'box', half: [0.15, chHalfY, WALL_Z + 0.15], pos: [CX - CHALF - 0.15, chMidY, 0], style: { kind: 'rail', axis: 'y' }, phys: { mat: 'rail' } });
-  chuteSolids.push({ t: 'box', half: [0.15, chHalfY, WALL_Z + 0.15], pos: [CX + CHALF + 0.15, chMidY, 0], style: { kind: 'rail', axis: 'y' }, phys: { mat: 'rail' } });
-  chuteSolids.push({ t: 'box', half: [CHALF + 0.3, chHalfY, 0.15], pos: [CX, chMidY, -WALL_Z - 0.15], style: { kind: 'rail', axis: 'z' }, phys: { mat: 'rail' } });
-  chuteSolids.push({ t: 'box', half: [CHALF + 0.3, chHalfY, 0.15], pos: [CX, chMidY, WALL_Z + 0.15], style: { kind: 'glassWall', axis: 'z' }, phys: { mat: 'rail' } });
-
-  const chuteMirror = lrng() < 0.5 ? 1 : -1;   // mirror the whole switchback
-  const rampInfo = [];
-  const rampPoint = (R, d, lateral = 0) => {
-    // d = distance from the ramp's high end along the slope, lateral = world-z offset
-    return {
-      x: R.cx + R.lx[0] * (d - R.len / 2),
-      y: R.cy + R.lx[1] * (d - R.len / 2),
-      off: d - R.len / 2,
-    };
+  // ================================================================ 3) 갈림길 듀얼 루트 (tent splitter + two lanes)
+  const LANE_TOP_X = 4.55, LANE_BOT_X = -2.6, LANE_TOP_Y = 0.35, LANE_BOT_Y = -0.75;
+  const laneLen = Math.hypot(LANE_TOP_X - LANE_BOT_X, LANE_TOP_Y - LANE_BOT_Y);
+  const laneAng = Math.atan2(LANE_TOP_Y - LANE_BOT_Y, LANE_TOP_X - LANE_BOT_X);
+  const laneC = [(LANE_TOP_X + LANE_BOT_X) / 2, (LANE_TOP_Y + LANE_BOT_Y) / 2, 0];
+  const laneQ = qAxisAngle(0, 0, 1, laneAng);     // local +x = uphill (+x world), local y = lane normal
+  const laneQi = qConj(laneQ);
+  const LANE_ZC = 1.45, LANE_HZ = 1.2;
+  const fastSide = sign(lrng);                    // +1 → +z lane is the fast risky route, -1 → -z lane
+  const laneN = qRotate(laneQ, [0, 1, 0]);
+  const laneDown = qRotate(laneQ, [-1, 0, 0]);    // downhill unit vector (toward -x)
+  const laneSurf = (x, s, lift = 0) => {
+    const xl = laneLen / 2 - (LANE_TOP_X - x);
+    return addAt(laneQ, [xl, 0.12 + lift, s * LANE_ZC], laneC);
   };
-  for (let k = 0; k < N_RAMPS; k++) {
-    const dir = (k % 2 === 0 ? 1 : -1) * chuteMirror;
-    const hy = yTopOf(k);
-    const ly = hy - DROP;
-    const cy = (hy + ly) / 2;
-    const len = Math.hypot(SPAN, DROP);
-    const ang = Math.atan2(DROP, SPAN);
-    const theta = dir > 0 ? -ang : ang;
-    const quat = qAxisAngle(0, 0, 1, theta);
-    const lx = [dir > 0 ? Math.cos(ang) : -Math.cos(ang), -Math.sin(ang), 0];
-    const nv = [-Math.sin(theta), Math.cos(theta), 0];
-    // high end reaches the side wall, low end stops short so the ball drops through
-    const cx = CX - dir * (CHALF - 0.04 - SPAN / 2);
-    const R = { k, dir, hy, ly, cy, cx, len, ang, theta, quat, lx, nv };
-    rampInfo.push(R);
-    chuteSolids.push({
-      t: 'box',
-      half: [len / 2, 0.12, WALL_Z - 0.02],
-      pos: [cx, cy, 0],
-      quat,
-      style: { kind: 'ramp', dir, color: k % 2 ? '#45c9ff' : '#3ee6a8' },
-      phys: { mat: 'surface' },
-    });
-    // deflector peg at the middle of the ramp (jittered sideways)
-    const pegZ = jit(lrng, 0.3);
-    chuteSolids.push({
-      t: 'cyl', r: 0.19, h: 0.8,
-      pos: [cx, cy + 0.34, pegZ],
-      style: { kind: 'peg', r: 0.19, h: 0.8, color: '#ffd166' },
-      phys: { mat: 'soft', kick: 2.2, tag: 'peg', kickAxis: [0, 0, 1] },
-    });
-    // rotating reversal gate on alternating tiers (random direction & speed)
-    if (k % 2 === 1) {
-      const d = 0.92 + jit(lrng, 0.08);
-      const px = cx - lx[0] * d + nv[0] * 0.42;
-      const py = cy - lx[1] * d + nv[1] * 0.42;
-      chuteSolids.push({
-        t: 'box', half: [0.62, 0.24, 0.12],
-        pos: [px, py, 0], quat,
-        motion: { type: 'spin', axis: [nv[0], nv[1], 0], speed: sign(lrng) * (1.7 + lrng() * 0.6) },
-        style: { kind: 'spinner', color: '#ff7ad9', length: 1.24 },
-        phys: { mat: 'spinner', kick: 0.85, tag: 'spinner' },
-      });
-    }
-    // side bounce bumpers hugging the walls at the ramp's low end
+  for (const s of [-1, 1]) {
+    const fast = s === fastSide;
+    addBox(host, [laneLen / 2, 0.12, LANE_HZ], [laneC[0], laneC[1], s * LANE_ZC], laneQ,
+      { kind: 'ramp', color: fast ? STAGE_THEME.splitFast.color : STAGE_THEME.splitVar.color }, { mat: 'surface' });
+    // outer wall
+    // outer wall — tall enough that a 100-marble pile-up can't squeeze a marble over it
+    addBox(host, [laneLen / 2 - 0.75, 1.15, 0.09], addAt(laneQ, [0.75, 1.13, s * (LANE_ZC + LANE_HZ + 0.08)], [laneC[0], laneC[1], 0]), laneQ,
+      { kind: 'rail', color: fast ? '#9ff3ff' : '#ffb0ea' }, { mat: 'rail' });
+  }
+  // centre divider (block from floor to 0.9 above) + neon top edges
+  addBox(host, [laneLen / 2 - 0.75, 0.42, 0.50], addAt(laneQ, [0.75, 0.42, 0], [laneC[0], laneC[1], 0]), laneQ, { kind: 'ramp', color: '#22305c' }, { mat: 'rail' });
+  addBox(host, [laneLen / 2 - 0.75, 0.05, 0.05], addAt(laneQ, [0.75, 0.88, 0.50], [laneC[0], laneC[1], 0]), laneQ, { kind: 'railEdge', color: '#ff5fd2' }, null);
+  addBox(host, [laneLen / 2 - 0.75, 0.05, 0.05], addAt(laneQ, [0.75, 0.88, -0.50], [laneC[0], laneC[1], 0]), laneQ, { kind: 'railEdge', color: '#5ee7ff' }, null);
+  // top end / roof back wall (also stops marbles rolling off the splitter roof's far end)
+  addBox(host, [0.16, 2.1, 2.8], [4.7, 2.3, 0], null, { kind: 'rail', color: '#ffd166' }, { mat: 'rail' });
+  // tent splitter roof (under the airlock exit): ridge along x → slides marbles to z = ±1.62
+  {
+    const roofAng = (19.5 * Math.PI) / 180;
+    const ry = 1.70, rx = 3.75, rHalf = 1.05;
+    const slopeLen = 1.62 / Math.cos(roofAng);
     for (const s of [-1, 1]) {
-      const d = len - 0.55;
-      const bx = cx + lx[0] * (d - len / 2);
-      const by = cy + lx[1] * (d - len / 2) + 0.3;
-      chuteSolids.push({
-        t: 'sphere', r: 0.26, pos: [bx, by, s * (WALL_Z - 0.2)],
-        style: { kind: 'bumper', r: 0.26, color: k % 2 ? '#5ee7ff' : '#ff5fd2' },
-        phys: { mat: 'bumper', kick: 2.0, tag: 'bumper' },
-      });
+      addBox(host, [rHalf, 0.09, slopeLen / 2], [rx, ry - (1.62 * Math.tan(roofAng)) / 2, s * 0.81], qAxisAngle(1, 0, 0, s * roofAng),
+        { kind: 'ramp', color: '#f4efff' }, { mat: 'surface' });
     }
   }
 
-  // ---- v3 chute gimmicks: wormhole exits, tri-blade windmills, oscillating sweepers, bumper discs
-  // (spread over BOTH halves of the 18-tier chute)
-  const gimmickHost = { solids: chuteSolids, gravityFields: [], wormholes: [] };
-  const kExit = pick(lrng, [1, 2]);
-  const kExit2 = pick(lrng, [11, 12, 13]);
-  const kBlade = pick(lrng, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18].filter((k) => k !== kExit && k !== kExit2));
-  const kBlade2 = pick(lrng, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18].filter((k) => k !== kExit && k !== kExit2 && k !== kBlade));
-  const kSweep = pick(lrng, [1, 3, 5, 7, 9, 11, 13, 15, 17, 19].filter((k) => k !== kExit && k !== kExit2 && k !== kBlade && k !== kBlade2));
-  const kSweep2 = pick(lrng, [1, 3, 5, 7, 9, 11, 13, 15, 17, 19].filter((k) => k !== kExit && k !== kExit2 && k !== kBlade && k !== kBlade2 && k !== kSweep));
-  const discRamps = [];
-  for (const k of [0, 2, 4, 6, 8, 11, 12, 14, 16, 18, 19]) if (k !== kExit && k !== kExit2 && k !== kBlade && k !== kBlade2 && k !== kSweep && k !== kSweep2) discRamps.push(k);
-  const discPick = [pick(lrng, discRamps.filter((k) => k <= MID_K)), pick(lrng, discRamps.filter((k) => k > MID_K))];
+  // ---- lane obstacles (role-based: fast = 시안, variable = 마젠타)
+  const fastZ = fastSide * LANE_ZC, varZ = -fastSide * LANE_ZC;
+  const boostStrips = [];
+  for (const d of [1.05, 3.95, 5.6]) {
+    const x = LANE_TOP_X - d - 0.5;
+    boostStrips.push([d, d + 1.05]);
+    solids.push({
+      t: 'rect', collide: false, pos: laneSurf(x + 0.5, fastSide, 0.03), quat: quatFacing(laneN, [0, 0, 1]),
+      style: { kind: 'boostStrip', w: LANE_HZ * 2 - 0.1, len: 1.1, color: STAGE_THEME.splitFast.color },
+    });
+  }
+  // fast lane narrow slalom: alternating wall-attached deflector pegs (no pinch pockets)
+  {
+    const pegDs = [1.25, 2.45, 3.65, 4.85, 6.0];
+    for (let i = 0; i < pegDs.length; i++) {
+      const d = pegDs[i] + jit(lrng, 0.15);
+      const pos = laneSurf(LANE_TOP_X - d, fastSide, 0.3);
+      pos[2] += (i % 2 ? -1 : 1) * fastSide * (LANE_HZ - 0.1);
+      solids.push({
+        t: 'cyl', r: 0.26, h: 0.9, pos, quat: laneQ,
+        style: { kind: 'peg', r: 0.26, h: 0.9, color: '#5ee7ff' },
+        phys: { mat: 'soft', kick: 1.5, tag: 'peg', kickAxis: [0, 0, 1] },
+      });
+    }
+  }
+  // fast lane glowing bumper disc
+  {
+    const p = laneSurf(LANE_TOP_X - (4.9 + jit(lrng, 0.2)), fastSide, 0.2);
+    p[2] -= fastSide * 1.08;
+    solids.push(bumperDiscSolid({ pos: p, quat: laneQ, r: 0.33, h: 0.4, color: pick(lrng, ['#ffd166', '#8affc1', '#ff7ad9']) }));
+  }
+  // variable lane: wall-attached bouncing disc mid-lane (the old centered windmill could pin marbles)
+  {
+    const p = laneSurf(LANE_TOP_X - (2.75 + jit(lrng, 0.2)), -fastSide, 0.2);
+    p[2] += -fastSide * 1.02;
+    solids.push(bumperDiscSolid({ pos: p, quat: laneQ, r: 0.34, h: 0.42, color: pick(lrng, ['#ffd166', '#8affc1', '#ff7ad9']) }));
+  }
+  // variable lane: bumper cluster (zig-zag across the lane)
+  for (const [d, lat] of [[1.35, 1.1], [2.05, -1.1], [3.35, 1.1], [4.05, -1.1], [4.75, 1.07]]) {
+    const pos = laneSurf(LANE_TOP_X - d + jit(lrng, 0.1), -fastSide, 0.24);
+    pos[2] += lat * (lrng() < 0.5 ? 1 : -1);
+    solids.push({ t: 'sphere', r: 0.26, pos, style: { kind: 'bumper', r: 0.26, color: '#ff5fd2' }, phys: { mat: 'bumper', kick: 1.9, tag: 'bumper' } });
+  }
+  // variable lane bumper disc
+  {
+    const p = laneSurf(LANE_TOP_X - (2.2 + jit(lrng, 0.25)), -fastSide, 0.2);
+    p[2] += fastSide * 1.08;
+    solids.push(bumperDiscSolid({ pos: p, quat: laneQ, r: 0.34, h: 0.42, color: pick(lrng, ['#ffd166', '#8affc1', '#ff7ad9']) }));
+  }
 
-  // (a) tri-blade windmill spinners (one per half)
-  for (const kb of [kBlade, kBlade2]) {
-    const R = rampInfo[kb];
-    const d = 1.95 + jit(lrng, 0.12);
-    const p = rampPoint(R, d);
-    chuteSolids.push(bladeSpinnerSolid({
-      pos: [p.x + R.nv[0] * 0.42, p.y + R.nv[1] * 0.42, 0],
-      arms: 3, halfLen: 0.62, thick: 0.14, depth: 0.11,
-      speed: sign(lrng) * (1.7 + lrng() * 0.7), axis: [0, 0, 1],
-      color: pick(lrng, ['#ffd166', '#ff7ad9', '#5ee7ff']),
-    }));
-  }
-  // (b) oscillating sweeper blocks sliding across the ramp lane (one per half)
-  for (const ks of [kSweep, kSweep2]) {
-    const R = rampInfo[ks];
-    const d = 4.15 + jit(lrng, 0.15);
-    const p = rampPoint(R, d);
-    chuteSolids.push(sweeperSolid({
-      pos: [p.x + R.nv[0] * 0.48, p.y + R.nv[1] * 0.48, 0], quat: R.quat,
-      half: [0.26, 0.28, 0.42], axis: [0, 0, 1], amp: 0.7 + lrng() * 0.08,
-      freq: 1.05 + lrng() * 0.45, phase: lrng() * Math.PI * 2,
-      color: pick(lrng, ['#ff9de2', '#ffd166', '#8affc1']),
-    }));
-  }
-  // (c) glowing bumper discs on two ramps (one per half)
-  for (const k of discPick) {
-    const R = rampInfo[k];
-    const d = 3.65 + jit(lrng, 0.25);
-    const p = rampPoint(R, d);
-    const z = sign(lrng) * (0.38 + lrng() * 0.18);
-    chuteSolids.push(bumperDiscSolid({
-      pos: [p.x + R.nv[0] * 0.21, p.y + R.nv[1] * 0.21, z], quat: R.quat,
-      r: 0.34, h: 0.42, color: pick(lrng, ['#ffd166', '#8affc1', '#ff7ad9']),
-    }));
+  // ---- 연결 바운스 슈트: the two lanes merge (converging walls) and slide down a 2-tier Z (only 2 ramps in a row)
+  const Z_RAMPS = [];
+  {
+    const zHalf = 3.25;   // spans the whole lane width (+ margin) so fast lane exits land on the connector
+    const defs = [
+      { xh: -3.2, yh: -0.95, xl: 2.2, yl: -2.15, color: '#5ee7ff' },
+      { xh: 2.8, yh: -2.35, xl: -3.0, yl: -3.55, color: '#ff5fd2' },
+    ];
+    for (let k = 0; k < defs.length; k++) {
+      const df = defs[k];
+      const dir = df.xl > df.xh ? 1 : -1;
+      const span = Math.abs(df.xl - df.xh), drop = df.yh - df.yl;
+      const len = Math.hypot(span, drop), ang = Math.atan2(drop, span);
+      const cx = (df.xh + df.xl) / 2, cy = (df.yh + df.yl) / 2;
+      const theta = dir > 0 ? -ang : ang;
+      const q = qAxisAngle(0, 0, 1, theta);
+      const lx = [dir > 0 ? Math.cos(ang) : -Math.cos(ang), -Math.sin(ang), 0];
+      const nv = [-Math.sin(theta), Math.cos(theta), 0];
+      addBox(host, [len / 2, 0.12, zHalf], [cx, cy, 0], q, { kind: 'ramp', color: df.color }, { mat: 'surface' });
+      for (const s of [-1, 1]) addBox(host, [len / 2 + 0.05, 0.5, 0.09], [cx + nv[0] * 0.4, cy + nv[1] * 0.4, s * (zHalf + 0.08)], q, { kind: 'rail', color: df.color }, { mat: 'rail' });
+      // bounce wall at the ramp's high end (marbles arriving from uphill turn around and roll down);
+      // tall enough to catch fast lane exits that bounce up in 100-marble crowds
+      addBox(host, [0.1, 1.25, zHalf + 0.32], [df.xh - dir * 0.14, df.yh + 0.85, 0], null, { kind: 'rail', color: df.color }, { mat: 'rail' });
+      // deflector peg mid-ramp
+      const d = span * (0.45 + 0.1 * (lrng() - 0.5));
+      const px = df.xh + lx[0] * d, py = df.yh + lx[1] * d;
+      solids.push({ t: 'cyl', r: 0.19, h: 0.85, pos: [px + nv[0] * 0.36, py + nv[1] * 0.36, jit(lrng, 0.35)], style: { kind: 'peg', r: 0.19, h: 0.85, color: '#ffd166' }, phys: { mat: 'soft', kick: 1.6, tag: 'peg', kickAxis: [0, 0, 1] } });
+      // side bumpers near the low end
+      for (const s of [-1, 1]) {
+        const dd = span - 0.55;
+        solids.push({ t: 'sphere', r: 0.26, pos: [df.xh + lx[0] * dd + nv[0] * 0.3, df.yh + lx[1] * dd + nv[1] * 0.3, s * (zHalf - 0.18)], style: { kind: 'bumper', r: 0.26, color: '#5ee7ff' }, phys: { mat: 'bumper', kick: 1.8, tag: 'bumper' } });
+      }
+      Z_RAMPS.push({ xh: df.xh, yh: df.yh, xl: df.xl, yl: df.yl, lx, nv, cx, cy });
+    }
   }
 
-  // ================================================================ 4) mid vortex basin (checkpoint) + final vortex bowl
-  const midBowl = makeWell({
-    cx: CX, cz: 0, rimR: 3.8, rimY: midRimY, throatR: 1.1, throatY: midThroatY, exp: 0.5,
+  // ================================================================ 4) 시소 저울 다리 (seesaw balance bridge)
+  const SEE_X = -3.5, SEE_Y = -3.95;
+  const seeQ = qFromBasis([0, 0, -1], [0, 1, 0], [1, 0, 0]);   // local x = -z (long axis), local z = +x (hinge)
+  const seeStiff = 30 + lrng() * 10;
+  const seeBias = sign(lrng) * (1.0 + lrng() * 2.4);
+  const seesaw = seesawStage(host, {
+    center: [SEE_X, SEE_Y, 0], baseQuat: seeQ, len: 5.4, wid: 1.45, thick: 0.12,
+    maxTiltDeg: 19 + lrng() * 2, stiff: seeStiff, damp: 6.5 + lrng() * 2, bias: seeBias, maxOmega: 0.95,
+    inertia: 6.0, gEff: GRAV, color: STAGE_THEME.seesaw.color, glow: STAGE_THEME.seesaw.glow,
+  });
+  // back catch wall behind the seesaw (overshoot bounces back onto the plank)
+  addBox(host, [0.1, 0.7, 2.95], [-4.58, -3.45, 0], null, { kind: 'rail', color: '#ffb347' }, { mat: 'rail' });
+  // tall glass backstop behind the connector (barely visible, catches any marble flung past the Z ramps)
+  addBox(host, [0.12, 2.4, 4.4], [-4.9, -0.8, 0], null, { kind: 'glassWall', axis: 'x' }, { mat: 'rail' });
+
+  // ================================================================ 5) 중간 소용돌이 보울 (checkpoint)
+  const MID_RIM = -5.15;
+  const MID = makeWell({
+    cx: -3.5, cz: 0, rimR: 4.4, rimY: MID_RIM, throatR: 1.1, throatY: MID_RIM - 4.0, exp: 0.5,
     nseg: 28, edges: [0.0, 0.13, 0.36, 0.66, 1.0], gravity: GRAV,
   });
-  chuteSolids.push({ t: 'torus', collide: false, pos: [CX, midBowl.rimY + 0.03, 0], style: { kind: 'rimRing', radius: midBowl.rimR + 0.02, tube: 0.06, color: '#5ee7ff' } });
-  chuteSolids.push({ t: 'torus', collide: false, pos: [CX, midBowl.throatY + 0.03, 0], style: { kind: 'throatRing', radius: midBowl.throatR + 0.04, tube: 0.08, color: '#ffd166' } });
-  chuteSolids.push({ t: 'disc', collide: false, pos: [CX, midBowl.throatY - 0.05, 0], style: { kind: 'throatGlow', radius: midBowl.throatR * 0.97 } });
-  addWellArms(midBowl, [
+  addWellRim(MID, { ringRadius: MID.rimR + 0.12, ringY: MID.rimY, wallH: 2.2, nseg: 28, wallColor: '#3fc9ff', ringColor: '#5ee7ff', rimGlow: '#ffd166', throatGlow: '#ffd166' });
+  addWellArms(MID, [
     { r0: 1.15, r1: 2.55, h: 0.44, speed: sign(lrng) * (0.85 + lrng() * 0.25), color: '#5ee7ff', kick: 0.32, phase: 0 },
     { r0: 1.15, r1: 2.55, h: 0.44, speed: sign(lrng) * (0.85 + lrng() * 0.25), color: '#ffd166', kick: 0.32, phase: Math.PI },
   ]);
-  addWellBumpers(midBowl, [[2.75, 35], [2.72, 155], [2.78, 275]], 0.34, lrng);
+  addWellBumpers(MID, [[2.75, 35], [2.72, 155], [2.78, 275]], 0.34, lrng);
 
-  const bowl = makeWell({
-    cx: CX, cz: 0, rimR: 3.85, rimY: finRimY, throatR: 0.9, throatY: finThroatY, exp: 0.5,
-    nseg: 28, edges: [0.0, 0.13, 0.36, 0.66, 1.0], gravity: GRAV,
+  // ================================================================ 6) 입구 호퍼 + 우주 물레방아 (scoop wheel)
+  const HOP_RIM = MID.throatY + 0.08;
+  const HOP = makeWell({
+    cx: -3.5, cz: 0, rimR: 1.32, rimY: HOP_RIM, throatR: 0.6, throatY: HOP_RIM - 0.76, exp: 0.6,
+    nseg: 18, edges: [0.0, 0.34, 0.68, 1.0], gravity: GRAV,
   });
-  // decorative inner ring + arms
-  chuteSolids.push({ t: 'torus', collide: false, pos: [CX, bowl.rimY + 0.05, 0], style: { kind: 'rimRing', radius: 2.6, tube: 0.05, color: '#ff7ad9' } });
-  addWellArms(bowl, [
+  const WHEEL_CX = -3.5, WHEEL_CY = HOP.throatY - 1.64;
+  const wheelDir = sign(lrng);
+  const wheelArms = lrng() < 0.55 ? 5 : 4;
+  const wheelSpeed = wheelDir * (0.085 + lrng() * 0.022);
+  const wheelExitAngle = wheelDir > 0 ? 0 : 180;
+  const wheel = paddleWheelStage(host, {
+    center: [WHEEL_CX, WHEEL_CY, 0], wallR: 1.62, hubR: 0.5, tipR: 1.48, depth: 1.9, arms: wheelArms, speed: wheelSpeed,
+    entranceAngle: 90, entranceHalf: 26, exitAngle: wheelExitAngle, exitHalf: 38,
+    color: STAGE_THEME.wheel.color, glow: STAGE_THEME.wheel.glow,
+  });
+  const WH_R = 2.15;
+
+  // ================================================================ 7) 점프 패드 아레나 (swirl saucer + kick pads + ring bumpers)
+  const ACX = WHEEL_CX - wheelDir * 1.055;   // arena / hourglass / finale sit under the wheel's exit side
+  const ARENA_RIM = WHEEL_CY - 1.93;
+  const ARENA = makeWell({
+    cx: ACX, cz: 0, rimR: 3.4, rimY: ARENA_RIM, throatR: 0.9, throatY: ARENA_RIM - 2.6, exp: 0.5,
+    nseg: 24, edges: [0.0, 0.12, 0.32, 0.6, 1.0], gravity: GRAV,
+  });
+  addWellRim(ARENA, { ringRadius: ARENA.rimR + 0.12, ringY: ARENA.rimY, wallH: 2.1, nseg: 24, wallColor: '#6d5bd0', ringColor: '#b388ff', rimGlow: '#ffffff', throatGlow: '#b388ff' });
+  addWellArms(ARENA, [
+    { r0: 1.1, r1: 2.45, h: 0.44, speed: sign(lrng) * (0.85 + lrng() * 0.25), color: '#b388ff', kick: 0.32, phase: 0 },
+    { r0: 1.1, r1: 2.45, h: 0.44, speed: sign(lrng) * (0.85 + lrng() * 0.25), color: '#ece8ff', kick: 0.32, phase: Math.PI },
+  ]);
+  addWellBumpers(ARENA, [[2.62, 60], [2.6, 190], [2.66, 310]], 0.32, lrng);
+  // oscillating sweeper block across the arena slope (wide bowl — no wall pinch)
+  {
+    const swDeg = lrng() * 360;
+    const pt = ARENA.pointAt(2.55, (swDeg * Math.PI) / 180, 0.42);
+    solids.push(sweeperSolid({
+      pos: pt.pos, quat: quatFacing(pt.normal, pt.tangent), half: [0.32, 0.3, 0.5],
+      axis: pt.tangent, amp: 0.95 + lrng() * 0.2, freq: 1.1 + lrng() * 0.5, phase: lrng() * Math.PI * 2,
+      color: pick(lrng, ['#ff9de2', '#ffd166', '#8affc1']),
+    }));
+  }
+  {
+    const baseAng = lrng() * 360;
+    for (let i = 0; i < 4; i++) {
+      const a = (baseAng + i * 90 + jit(lrng, 16)) * Math.PI / 180;
+      const r = 1.2 + lrng() * 0.75;
+      const pt = ARENA.pointAt(r, a, 0.04);
+      jumpPad(host, {
+        pos: pt.pos, normal: pt.normal, tangent: pt.tangent, radius: 0.78,
+        up: 3.0 + lrng() * 0.6, side: (lrng() < 0.5 ? -1 : 1) * (1.8 + lrng() * 0.5), cd: 0.75,
+        color: STAGE_THEME.jump.color, glow: STAGE_THEME.jump.glow, seed: lrng(),
+      });
+    }
+    for (let i = 0; i < 2; i++) {
+      const a = (baseAng + 45 + i * 180 + jit(lrng, 30)) * Math.PI / 180;
+      const r = 2.15 + lrng() * 0.4;
+      const pt = ARENA.pointAt(r, a, 0.38);
+      ringBumper(host, {
+        center: pt.pos, normal: pt.normal, tangent: pt.tangent, ringR: 0.8, count: 6, r: 0.24, kick: 2.7,
+        color: '#ff8fe0', ringColor: '#ffd166', phase: lrng() * Math.PI * 2,
+      });
+    }
+  }
+
+  // ================================================================ 8) V자 모래시계 슈트 (V funnel + bounce roof)
+  const HG = { cx: ACX, yTop: ARENA.throatY - 0.20, yThroat: ARENA.throatY - 1.30, yStair: ARENA.throatY - 1.9, yRoof: ARENA.throatY - 2.50, yRoofEdge: ARENA.throatY - 3.25 };
+  vHopper(host, {
+    cx: HG.cx, yTop: HG.yTop, yThroat: HG.yThroat, halfTop: 2.45, halfGap: 0.62, depthHalf: 1.05,
+    thick: 0.12, color: STAGE_THEME.hourglass.color, glow: STAGE_THEME.hourglass.glow, wallH: 0.5,
+  });
+  {
+    // hourglass lower bulb: a rounded bounce bar at the apex (no flat ridge a marble could balance on) + two spill plates
+    const bx = HG.cx + jit(lrng, 0.16);
+    solids.push({
+      t: 'cyl', r: 0.2, h: 2.1, pos: [bx, HG.yRoof, 0], quat: qAxisAngle(1, 0, 0, Math.PI / 2),
+      style: { kind: 'bumper', r: 0.2, color: STAGE_THEME.hourglass.glow }, phys: { mat: 'bumper', kick: 1.1, tag: 'bumper' },
+    });
+    const x0 = 0.16, y0 = HG.yRoof - 0.06;
+    const dx = 2.35, dy = HG.yRoofEdge - y0;
+    const sl = Math.hypot(dx, dy);
+    const ang = Math.atan2(-dy, dx);
+    for (const s of [-1, 1]) {
+      addBox(host, [sl / 2, 0.08, 1.05], [bx + s * (x0 + dx / 2), y0 + dy / 2, 0], qAxisAngle(0, 0, 1, -s * ang),
+        { kind: 'ramp', color: STAGE_THEME.hourglass.glow }, { mat: 'surface' });
+    }
+  }
+
+  // ================================================================ 9) 피날레 골인 깔때기 (final vortex bowl)
+  const FIN_RIM = HG.yRoofEdge + 0.20;
+  const FIN = makeWell({
+    cx: ACX, cz: 0, rimR: 3.7, rimY: FIN_RIM, throatR: 0.9, throatY: FIN_RIM - 3.2, exp: 0.5,
+    nseg: 24, edges: [0.0, 0.13, 0.36, 0.66, 1.0], gravity: GRAV,
+  });
+  addWellRim(FIN, { ringRadius: FIN.rimR + 0.12, ringY: FIN.rimY, wallH: 2.0, nseg: 24, wallColor: '#3fc9ff', ringColor: '#ff7ad9', rimGlow: '#ffd166', throatGlow: '#5ee7ff' });
+  addWellArms(FIN, [
     { r0: 1.0, r1: 2.4, h: 0.44, speed: sign(lrng) * (0.85 + lrng() * 0.25), color: '#c4b5fd', kick: 0.32, phase: 0 },
     { r0: 1.0, r1: 2.4, h: 0.44, speed: sign(lrng) * (0.85 + lrng() * 0.25), color: '#ff9de2', kick: 0.32, phase: Math.PI },
   ]);
-  chuteSolids.push({ t: 'portal', collide: false, pos: [CX, bowl.throatY - 0.35, 0], style: { kind: 'portal', radius: 0.8, color: '#5ee7ff' } });
+  solids.push({ t: 'torus', collide: false, pos: [FIN.cx, FIN.rimY + 0.05, 0], style: { kind: 'rimRing', radius: 2.2, tube: 0.05, color: '#ff7ad9' } });
+  solids.push({ t: 'portal', collide: false, pos: [FIN.cx, FIN.throatY - 0.35, 0], style: { kind: 'portal', radius: 0.8, color: '#5ee7ff' } });
 
-  // ================================================================ 5) gravity fields (attract / repel)
-  const polarityA = lrng() < 0.5 ? 'attract' : 'repel';
-  const polarityB = polarityA === 'attract' ? 'repel' : 'attract';
-  const qHoriz = qAxisAngle(1, 0, 0, -Math.PI / 2);
+  // ================================================================ 10) v2 gimmicks — gravity fields
   {
+    const polA = lrng() < 0.5 ? 'attract' : 'repel';
+    const polB = polA === 'attract' ? 'repel' : 'attract';
+    const qHoriz = qAxisAngle(1, 0, 0, -Math.PI / 2);
     const thA = lrng() * Math.PI * 2;
     const rA = 2.35 + lrng() * 0.6;
     const pA = upper.pointAt(rA, thA, 0.95);
-    addGravityField(gimmickHost, {
-      pos: pA.pos, quat: qHoriz, planeNormal: [0, 1, 0], radius: 2.05,
-      polarity: polarityA, accel: 4.0, thickness: 1.75, phase: lrng() * 6.28,
-    });
-    // second field sits on the mid vortex basin slope (so both halves carry a field)
+    addGravityField(host, { pos: pA.pos, quat: qHoriz, planeNormal: [0, 1, 0], radius: 2.05, polarity: polA, accel: 4.0, thickness: 1.75, phase: lrng() * 6.28 });
     const thB = lrng() * Math.PI * 2;
     const rB = 2.0 + lrng() * 0.45;
-    const pB = midBowl.pointAt(rB, thB, 0.95);
-    addGravityField(gimmickHost, {
-      pos: pB.pos, quat: qHoriz, planeNormal: [0, 1, 0], radius: 1.7,
-      polarity: polarityB, accel: 3.8, thickness: 1.55, phase: lrng() * 6.28,
-    });
+    const pB = MID.pointAt(rB, thB, 0.95);
+    addGravityField(host, { pos: pB.pos, quat: qHoriz, planeNormal: [0, 1, 0], radius: 1.7, polarity: polB, accel: 3.8, thickness: 1.55, phase: lrng() * 6.28 });
   }
 
-  // ================================================================ 6) wormhole pairs (saucer → tier kExit, mid basin → tier kExit2)
+  // ================================================================ 11) wormhole pairs
   {
-    const cardinals = [0, 90, 180, 270];
-    const thW = (pick(lrng, cardinals) + jit(lrng, 12)) * Math.PI / 180;
-    const entry = saucer.pointAt(2.1, thW, 0.52);
-    const entryQuat = quatFacing(entry.normal, entry.tangent);
-    const R = rampInfo[kExit];
-    const d = 1.25;
-    const p = rampPoint(R, d);
-    const exitPos = [p.x + R.nv[0] * 0.62, p.y + R.nv[1] * 0.62, 0];
-    const exitQuat = quatFacing(R.nv, R.lx);
-    addWormhole(gimmickHost, 0, {
-      entryPos: entry.pos, entryQuat, entryR: 0.52, entryColor: '#ff5fd2',
-      exitPos, exitQuat, exitR: 0.46, exitColor: '#5ee7ff',
-      exitVel: [R.lx[0] * 2.6, R.lx[1] * 2.6, 0], cooldown: 1.4,
+    // (0) upper funnel slope → splitter roof (skips the airlock wait)
+    const thW = (pick(lrng, [0, 90, 180, 270]) + jit(lrng, 12)) * Math.PI / 180;
+    const entry = upper.pointAt(2.1, thW, 0.52);
+    addWormhole(host, 0, {
+      entryPos: entry.pos, entryQuat: quatFacing(entry.normal, entry.tangent), entryR: 0.52, entryColor: '#ff5fd2',
+      exitPos: laneSurf(LANE_TOP_X - (2.6 + lrng() * 1.0), -fastSide, 0.62), exitQuat: quatFacing(laneN, [0, 0, 1]), exitR: 0.46, exitColor: '#5ee7ff',
+      exitVel: [laneDown[0] * 2.6, laneDown[1] * 2.6 - 0.4, 0], cooldown: 1.4,
     });
+    // (1) mid bowl slope → hopper throat (just above the wheel entrance)
     const thW2 = lrng() * Math.PI * 2;
-    const entry2 = midBowl.pointAt(2.35, thW2, 0.55);
-    const entry2Quat = quatFacing(entry2.normal, entry2.tangent);
-    const R2 = rampInfo[kExit2];
-    const p2 = rampPoint(R2, 1.25);
-    const exit2Pos = [p2.x + R2.nv[0] * 0.62, p2.y + R2.nv[1] * 0.62, 0];
-    addWormhole(gimmickHost, 1, {
-      entryPos: entry2.pos, entryQuat: entry2Quat, entryR: 0.5, entryColor: '#ffd166',
-      exitPos: exit2Pos, exitQuat: quatFacing(R2.nv, R2.lx), exitR: 0.46, exitColor: '#a78bfa',
-      exitVel: [R2.lx[0] * 2.6, R2.lx[1] * 2.6, 0], cooldown: 1.4,
+    const entry2 = MID.pointAt(2.35, thW2, 0.55);
+    addWormhole(host, 1, {
+      entryPos: entry2.pos, entryQuat: quatFacing(entry2.normal, entry2.tangent), entryR: 0.5, entryColor: '#ffd166',
+      exitPos: [WHEEL_CX, HOP.throatY + 0.25, jit(lrng, 0.1)], exitQuat: quatFacing([0, 1, 0], [1, 0, 0]), exitR: 0.46, exitColor: '#a78bfa',
+      exitVel: [jit(lrng, 0.3), -1.8, jit(lrng, 0.3)], cooldown: 1.4,
     });
   }
 
-  // merge all solids
-  for (const s of saucer.solids) solids.push(s);
-  for (const s of midBowl.solids) solids.push(s);
-  for (const s of chuteSolids) solids.push(s);
-  for (const s of bowl.solids) solids.push(s);
+  // merge well solids
+  for (const w of [upper, MID, HOP, ARENA, FIN]) for (const s of w.solids) solids.push(s);
+
+  // ---- wheel-jam rescue: a marble wedged motionless inside the paddle wheel (e.g. piled on the
+  // hub in a crowded layout) is lifted over to the far side of the arena bowl after 6 s
+  host.tickers.push((b, h, race) => {
+    if (b.finished) return;
+    const p = b.body.position, v = b.body.velocity;
+    if (inWheelBox(p) && Math.hypot(v.x, v.y, v.z) < 0.04) {
+      b.wheelStill = (b.wheelStill || 0) + h;
+      if (b.wheelStill > 40) {
+        b.wheelStill = 0;
+        const rnd = (race && race.rng) || Math.random;
+        const thA = (WHEEL_CX > ACX ? 0 : Math.PI) + (rnd() - 0.5) * 0.9;
+        const ptA = ARENA.pointAt(2.45, thA, 0.55);
+        p.set(ptA.pos[0], ptA.pos[1], ptA.pos[2]);
+        v.set(-Math.sin(thA) * 2.2, -0.6, Math.cos(thA) * 2.2);
+        b.body.angularVelocity.set(0, 0, 0);
+      }
+    } else b.wheelStill = 0;
+  });
+
+  // ---- split-lane + hourglass counters (tickers) & stage labels
+  host.tickers.push((b, h, race) => {
+    const p = b.body.position;
+    if (p.x > LANE_BOT_X - 0.4 && p.x < LANE_TOP_X + 0.7 && p.y > -0.7 && p.y < 2.2) {
+      const side = p.z > 0.52 ? 'R' : p.z < -0.52 ? 'L' : null;
+      if (side && b.laneFlag !== side) {
+        b.laneFlag = side;
+        if (side === 'L') race.stats.splitA++; else race.stats.splitB++;
+      }
+    }
+    if (p.y < HG.yTop + 0.05 && p.y > HG.yRoofEdge - 0.5 && Math.abs(p.x - HG.cx) < 2.7 && b.laneFlag !== 'hourglass') {
+      b.laneFlag = 'hourglass';
+      race.stats.hourglassDrops++;
+    }
+  });
+
+  stageLabel(host, { pos: [1.9, 4.3, 1.9], text: '셔터 에어록', sub: 'TIMED FLOOD GATE', color: '#ff8a3d', scale: 0.85 });
+  stageLabel(host, { pos: [2.4, 2.7, 2.6], text: '갈림길 듀얼 루트', sub: 'CYAN FAST · MAGENTA CHAOS', color: '#5ee7ff', scale: 0.85 });
+  stageLabel(host, { pos: [-4.9, -2.45, 2.9], text: '시소 저울 다리', sub: 'SEESAW BRIDGE ±22°', color: '#ffd166', scale: 0.85 });
+  stageLabel(host, { pos: [-0.6, MID_RIM - 0.8, 3.2], text: '중간 소용돌이 보울', sub: 'CHECKPOINT', color: '#5ee7ff', scale: 0.8 });
+  stageLabel(host, { pos: [-1.0, WHEEL_CY, 2.4], text: '우주 물레방아', sub: 'SCOOP WHEEL', color: '#8affc1', scale: 0.85 });
+  stageLabel(host, { pos: [-0.5, ARENA_RIM - 0.9, 2.8], text: '점프 패드 아레나', sub: 'KICK PADS + RING BUMPERS', color: '#b388ff', scale: 0.85 });
+  stageLabel(host, { pos: [-0.9, (HG.yTop + HG.yThroat) / 2, 2.6], text: 'V자 모래시계 슈트', sub: 'HOURGLASS CHUTE', color: '#ff7ad9', scale: 0.8 });
+  stageLabel(host, { pos: [-0.9, FIN_RIM - 1.6, 2.8], text: '피날레 골인 깔때기', sub: 'GOAL VORTEX', color: '#ffd166', scale: 0.8 });
 
   // ================================================================ spawn layout on the upper well wall
   const LAYERS = [4.2, 3.55, 2.9, 2.25];
   const LAYER_CAP = LAYERS.map((r) => Math.floor((2 * Math.PI * r) / 0.68));
-
   function surfacePoint(r, th) {
     const c = Math.cos(th), s = Math.sin(th);
     const Nv = upper.normalAt(r, c, s);
@@ -511,48 +460,68 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     return out;
   }
 
-  const finY = bowl.throatY - 0.35;
-  const topRef = 8.9;
-  const inMidBowl = (p) => {
-    const r = Math.hypot(p.x - CX, p.z);
-    return p.y <= midBowl.rimY + 0.05 && p.y > midBowl.throatY - 0.3 && r < midBowl.rimR + 0.3;
-  };
-  const inChute = (p) => p.y < chuteTop && p.y > bowl.rimY + 0.1 && !inMidBowl(p) && Math.abs(p.x - CX) < CHALF + 0.25 && Math.abs(p.z) < WALL_Z + 0.2;
-  const inSaucer = (p) => {
-    const r = Math.hypot(p.x - SCX, p.z);
-    return p.y <= upper.throatY - 0.25 && p.y > saucer.throatY - 0.3 && r < saucer.rimR + 0.3;
-  };
-  const inBowl = (p) => {
-    const r = Math.hypot(p.x - CX, p.z);
-    return p.y <= bowl.rimY + 0.05 && p.y > bowl.throatY - 0.4 && r < bowl.rimR + 0.3;
-  };
-  const rampAtY = (y) => {
-    const gap = y < midBowl.throatY ? GAP_MID : 0;
-    return clamp(Math.round((RAMP_TOP - y - gap) / PITCH), 0, N_RAMPS - 1);
-  };
-  const centerY = (9.9 + (bowl.throatY - 1.6)) / 2;
-  const fitH = 9.9 - (bowl.throatY - 1.6);
+  // ---- region predicates
+  const inWheelBox = (p) => { const dx = p.x - WHEEL_CX, dy = p.y - WHEEL_CY; return dx * dx + dy * dy < WH_R * WH_R && Math.abs(p.z) < 1.3; };
+  const inMidBowl = (p) => p.y <= MID.rimY + 0.25 && p.y > MID.throatY && Math.hypot(p.x - MID.cx, p.z) < MID.rimR + 0.3 && !inWheelBox(p);
+  const inArena = (p) => p.y <= ARENA.rimY + 0.25 && p.y > ARENA.throatY && Math.hypot(p.x - ARENA.cx, p.z) < ARENA.rimR + 0.35;
+  const inFinal = (p) => p.y <= FIN.rimY + 0.25 && p.y > FIN.throatY - 0.35 && Math.hypot(p.x - FIN.cx, p.z) < FIN.rimR + 0.3;
+  const airLocal = (p) => qRotate(airQi, [p.x - airC[0], p.y - airC[1], p.z - airC[2]]);
+  const laneLocal = (p) => qRotate(laneQi, [p.x - laneC[0], p.y - laneC[1], p.z - laneC[2]]);
 
+  const finY = FIN.throatY - 0.35;
+  const topRef = 8.9;
+  const progKnots = [
+    [9.0, 0.0], [3.7, 0.11], [2.1, 0.17], [0.8, 0.22], [0.35, 0.25], [-0.75, 0.28], [-2.15, 0.33], [-3.55, 0.37], [SEE_Y, 0.40], [MID_RIM, 0.44],
+    [MID.throatY, 0.52], [HOP.throatY, 0.56], [WHEEL_CY, 0.63], [WHEEL_CY - 1.62, 0.70], [ARENA_RIM, 0.72],
+    [ARENA.throatY, 0.82], [FIN_RIM, 0.88], [FIN.throatY, 0.97], [finY, 1.0],
+  ];
+  const progressOf = (p) => {
+    const y = p.y;
+    if (y >= progKnots[0][0]) return 0;
+    for (let i = 0; i < progKnots.length - 1; i++) {
+      const [y0, p0] = progKnots[i], [y1, p1] = progKnots[i + 1];
+      if (y <= y0 && y >= y1) return p0 + (p1 - p0) * clamp((y0 - y) / (y0 - y1), 0, 1);
+    }
+    return 1;
+  };
+
+  const centerY = (9.9 + (finY - 0.6)) / 2;
+  const fitH = 9.9 - (finY - 0.6);
   const course = {
     id: 'funnel',
     name: '은하 깔때기',
     nameEn: 'Galaxy Funnel',
     emoji: '🌀',
     gravity: GRAV,
-    maxTime: 220,
-    maxSpeed: 15,
-    bounds: { min: [-5.6, bowl.throatY - 1.6, -5.2], max: [5.4, 9.9, 5.2] },
-    center: [0, centerY, 0],
-    view: { fitW: 10.6, fitH: fitH + 0.4, center: [0, centerY, 0], tilt: 0.5 },
+    maxTime: 260,
+    maxSpeed: 10,
+    bounds: { min: [-8.4, finY - 0.9, -5.4], max: [5.3, 9.6, 5.4] },
+    center: [-1.5, centerY, 0],
+    view: { fitW: 13.9, fitH: fitH + 0.4, center: [-1.5, centerY, 0], tilt: 0.5 },
     camera: {
       follow: { offset: [0, 0.6, 8.6], look: [0, -1.1, 0] },
-      orbit: { target: [0, centerY, 0], azimuth: 0.45, elevation: 0.28 },
-      top: { pos: [0, centerY, 24], target: [0, centerY, 0] },
+      orbit: { target: [-1.5, centerY, 0], azimuth: 0.45, elevation: 0.28 },
+      top: { pos: [-1.5, centerY, 24], target: [-1.5, centerY, 0] },
     },
     solids,
+    stageMarks: [
+      ['upperThroat', 3.7], ['airlockEnd', 2.10], ['roof', 1.70], ['lanesEnd', -0.75], ['zRampEnd', -3.55],
+      ['midRim', MID_RIM], ['midThroat', MID.throatY], ['hopThroat', HOP.throatY], ['wheelCenter', WHEEL_CY],
+      ['wheelBottom', WHEEL_CY - 1.62], ['arenaRim', ARENA_RIM], ['arenaThroat', ARENA.throatY],
+      ['hgThroat', HG.yThroat], ['finRim', FIN_RIM], ['finThroat', FIN.throatY],
+    ],
     bumpers: upper,
-    gravityFields: gimmickHost.gravityFields,
-    wormholes: gimmickHost.wormholes,
+    gravityFields: host.gravityFields,
+    wormholes: host.wormholes,
+    jumpPads: host.jumpPads,
+    updaters: host.updaters,
+    tickers: host.tickers,
+    held(p) {
+      // marbles riding the paddle wheel are carried around by it — don't stall-nudge them
+      if (inWheelBox(p) && p.y > WHEEL_CY - 1.2 && p.y < WHEEL_CY + 1.55) return true;
+      for (let i = 0; i < host.heldChecks.length; i++) if (host.heldChecks[i](p)) return true;
+      return false;
+    },
     spawn(i, n, weight, rng, idle) {
       if (!course._layout || course._layoutN !== n) {
         course._layout = layout(n);
@@ -578,132 +547,190 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     forces(ball, h, race) {
       const p = ball.body.position;
       const v = ball.body.velocity;
-      // the wells keep a lid on wild launches: cap upward speed so marbles stay inside the rim
-      if (p.y > bowl.rimY + 0.05 && v.y > 3.8) v.y = 3.8;
-      // upper funnel swirl (top stage)
-      if (p.y > upper.throatY - 0.3) {
-        if (wellSwirl(upper, ball, h, race, { accel: 9, drag: 0.14, agit: 2.0 })) return;
-      }
-      // second saucer swirl
-      if (inSaucer(p)) {
-        if (wellSwirl(saucer, ball, h, race, { accel: 8.5, drag: 0.45, agit: 1.6 })) return;
-      }
-      // mid vortex basin swirl (checkpoint)
-      if (inMidBowl(p)) {
-        if (wellSwirl(midBowl, ball, h, race, { accel: 8, drag: 0.5, agit: 1.5 })) return;
-      }
-      // vortex bowl swirl
-      if (inBowl(p)) {
-        if (wellSwirl(bowl, ball, h, race, { accel: 8, drag: 0.55, agit: 1.4 })) return;
-      }
-      // chute: small downhill assist so marbles never dither on the lip
-      if (inChute(p)) {
-        const k = rampAtY(p.y);
-        const R = rampInfo[k];
-        const dy = Math.abs(p.y - R.cy);
-        if (dy < 1.2) {
-          const vd = v.x * R.lx[0] + v.y * R.lx[1];
-          if (vd < 1.2) { v.x += R.lx[0] * 1.2 * h; v.y += R.lx[1] * 1.2 * h; }
+      // the bowls keep a lid on wild launches
+      if (p.y > FIN.rimY + 0.05 && v.y > 3.8) v.y = 3.8;
+      // 1) upper funnel swirl
+      {
+        const r0 = Math.hypot(p.x, p.z);
+        if (p.y > 3.64 && r0 < upper.rimR + 0.45) {
+          if (wellSwirl(upper, ball, h, race, { accel: 9, drag: 0.14, agit: 2.0 })) return;
         }
       }
+      // 2) airlock ramp: gentle downhill assist so marbles never dither on the lip
+      {
+        const l = airLocal(p);
+        if (Math.abs(l[2]) < AIR_Z + 0.15 && l[1] > -0.3 && l[1] < 0.95 && Math.abs(l[0]) < airLen / 2 + 0.2) {
+          const vd = v.x * airDown[0] + v.y * airDown[1] + v.z * airDown[2];
+          if (vd < 0.8) { v.x += airDown[0] * 0.8 * h; v.y += airDown[1] * 0.8 * h; v.z += airDown[2] * 0.8 * h; }
+        }
+      }
+      // 3) split lanes: downhill assist + fast-lane boost strips
+      {
+        const l = laneLocal(p);
+        if (Math.abs(l[2]) < LANE_ZC + LANE_HZ + 0.12 && l[1] > -0.25 && l[1] < 1.0 && Math.abs(l[0]) < laneLen / 2 + 0.25 && Math.abs(l[2]) > 0.52) {
+          const side = l[2] > 0 ? 1 : -1;
+          const vd = v.x * laneDown[0] + v.y * laneDown[1] + v.z * laneDown[2];
+          if (vd < 1.3) { v.x += laneDown[0] * 1.5 * h; v.y += laneDown[1] * 1.5 * h; v.z += laneDown[2] * 1.5 * h; }
+          if (side === fastSide) {
+            const d = laneLen / 2 - l[0];
+            for (let i = 0; i < boostStrips.length; i++) {
+              if (d >= boostStrips[i][0] && d <= boostStrips[i][1] && vd < 6.6) {
+                v.x += laneDown[0] * 9.0 * h; v.y += laneDown[1] * 9.0 * h; v.z += laneDown[2] * 9.0 * h;
+              }
+            }
+          }
+        }
+      }
+      // 4) mid vortex bowl swirl
+      if (inMidBowl(p)) { if (wellSwirl(MID, ball, h, race, { accel: 8, drag: 0.5, agit: 1.5 })) return; }
+      // 5) jump-pad arena swirl
+      if (inArena(p)) { if (wellSwirl(ARENA, ball, h, race, { accel: 8, drag: 0.5, agit: 1.5 })) return; }
+      // 6) final vortex bowl swirl
+      if (inFinal(p)) { if (wellSwirl(FIN, ball, h, race, { accel: 8, drag: 0.55, agit: 1.4 })) return; }
     },
     nudge(ball, attempt, race) {
       const p = ball.body.position;
       const v = ball.body.velocity;
       const rng = race.rng || Math.random;
       ball.body.angularVelocity.set(0, 0, 0);
-      if (p.y > upper.throatY - 0.1) {
+      const push = Math.min(5.5, 2.0 + attempt * 0.55);
+      // wheel chamber: push tangentially in the rotation direction
+      if (inWheelBox(p)) {
+        const dx = p.x - WHEEL_CX, dy = p.y - WHEEL_CY;
+        const r = Math.hypot(dx, dy) || 1;
+        const sg = wheelDir > 0 ? 1 : -1;
+        v.x += (-dy / r) * sg * push;
+        v.y += (dx / r) * sg * push - 0.4;
+        if (attempt >= 3) { v.x += (-dy / r) * sg * 1.5; v.y += (dx / r) * sg * 1.5; }
+        return;
+      }
+      if (p.y > 3.7) {
         const r = Math.hypot(p.x, p.z) || 1;
         const tx = -p.z / r, tz = p.x / r;
-        v.x += tx * 1.0 - (p.x / r) * (2.6 + attempt * 0.8);
-        v.z += tz * 1.0 - (p.z / r) * (2.6 + attempt * 0.8);
+        v.x += tx * 1.0 - (p.x / r) * push;
+        v.z += tz * 1.0 - (p.z / r) * push;
         v.y -= 1.4;
         if (attempt >= 3) { p.x *= 0.8; p.z *= 0.8; v.y -= 1.5; }
         return;
       }
-      if (inSaucer(p)) {
-        const dx = p.x - SCX, dz = p.z;
-        const r = Math.hypot(dx, dz) || 1;
-        const tx = -dz / r, tz = dx / r;
-        v.x += tx * 1.0 - (dx / r) * (2.4 + attempt * 0.7);
-        v.z += tz * 1.0 - (dz / r) * (2.4 + attempt * 0.7);
-        v.y -= 1.3;
-        if (attempt >= 3) { p.x = SCX + dx * 0.75; p.z = dz * 0.75; v.y -= 1.4; }
+      if (p.y > 1.85 && p.x < 4.1) {
+        // airlock ramp: push down-slope
+        v.x += airDown[0] * push; v.y += airDown[1] * push; v.z -= p.z * 1.2;
+        if (attempt >= 3) { const pt = addAt(airQ, [(rng() - 0.5) * 1.8, 0.6, (rng() - 0.5) * 1.4], airC); p.set(pt[0], pt[1], pt[2]); v.set(airDown[0] * 2.2, airDown[1] * 2.2, 0); }
         return;
       }
-      if (inMidBowl(p)) {
-        const dx = p.x - CX, dz = p.z;
-        const r = Math.hypot(dx, dz) || 1;
-        const tx = -dz / r, tz = dx / r;
-        v.x += tx * 1.1 - (dx / r) * (2.4 + attempt * 0.7);
-        v.z += tz * 1.1 - (dz / r) * (2.4 + attempt * 0.7);
-        v.y -= 1.3;
-        if (attempt >= 3) { p.x = CX + dx * 0.6; p.z = dz * 0.6; v.y -= 1.4; }
+      if (p.y > -3.70 && p.y < -0.80 && p.x > -2.9 && p.x < 4.7) {
+        // 2-tier Z connector: push along the current ramp (teleport goes AHEAD, never back to the top)
+        const R = p.y > -2.25 ? Z_RAMPS[0] : Z_RAMPS[1];
+        const bsp = Math.hypot(v.x, v.y, v.z);
+        v.x += R.lx[0] * push; v.y += R.lx[1] * push - 0.4; v.z += (p.z > 0 ? 1 : -1) * 1.4;
+        if (attempt >= 4) { p.set(R.xl - R.lx[0] * 0.25, R.yl + 0.55, 0); v.set(R.lx[0] * 2.6, R.lx[1] * 2.6, 0); return; }
+        if (attempt >= 5 && bsp < 0.3) { p.set(R.cx + R.lx[0] * 1.4, R.cy + R.lx[1] * 1.4 + 0.45, (p.z > 0 ? 1 : -1) * 0.5); v.set(R.lx[0] * 2.4, R.lx[1] * 2.4, 0); }
         return;
       }
-      if (inBowl(p)) {
-        const dx = p.x - CX, dz = p.z;
-        const r = Math.hypot(dx, dz) || 1;
-        const tx = -dz / r, tz = dx / r;
-        v.x += tx * 1.1 - (dx / r) * (2.4 + attempt * 0.7);
-        v.z += tz * 1.1 - (dz / r) * (2.4 + attempt * 0.7);
-        v.y -= 1.3;
-        if (attempt >= 3) { p.x = CX + dx * 0.75; p.z = dz * 0.75; v.y -= 1.4; }
+      if (p.y > -1.07 && p.x > -2.9 && p.x < 4.7) {
+        // roof / lanes: push downhill (-x) and to whichever lane side we're on
+        const side = p.z > 0 ? 1 : -1;
+        v.x += laneDown[0] * push; v.y += laneDown[1] * push - 0.3; v.z += side * 1.8;
+        if (attempt >= 3) { const pt = laneSurf(LANE_TOP_X - (0.8 + rng() * 2.4), side, 0.45); p.set(pt[0], pt[1], pt[2]); v.set(laneDown[0] * 2, laneDown[1] * 2, 0); }
         return;
       }
-      // chute: shove toward the ramp's downhill side
-      const k = rampAtY(p.y);
-      const R = rampInfo[k];
-      const push = 2.4 + attempt * 0.8;
-      const side = p.z > 0.05 ? -1 : p.z < -0.05 ? 1 : (rng() < 0.5 ? -1 : 1);
-      v.x += R.lx[0] * push;
-      v.y += R.lx[1] * push - 0.6;
-      v.z += side * (1.8 + attempt * 0.5);
-      if (attempt >= 3) {
-        p.x = CX + R.lx[0] * 0.4; p.y = R.cy + 0.35; p.z = side * 0.6;
-        v.set(R.lx[0] * 1.8, R.lx[1] * 1.8, 0);
+      if (p.y > MID.throatY - 0.1) {
+        if (inMidBowl(p)) {
+          const dx = p.x - MID.cx, dz = p.z;
+          const r = Math.hypot(dx, dz) || 1;
+          v.x += (-dz / r) * 1.1 - (dx / r) * push;
+          v.z += (dx / r) * 1.1 - (dz / r) * push;
+          v.y -= 1.3;
+          if (attempt >= 3) { p.x = MID.cx + dx * 0.6; p.z = dz * 0.6; v.y -= 1.4; }
+          return;
+        }
+        // seesaw region: slide toward the lower end
+        const lowZ = Math.abs(seesaw.state.angle) > 0.05 ? (seesaw.state.angle < 0 ? -1 : 1) : (p.z >= 0 ? 1 : -1);
+        v.z += lowZ * push; v.x -= 0.8; v.y -= 0.4;
+        if (attempt >= 3) { p.set(SEE_X + jit(rng, 0.45), SEE_Y + 0.5, lowZ * (1.4 + rng() * 1.0)); v.set(0, 0, lowZ * 1.6); }
+        return;
       }
+      if (inArena(p)) {
+        const dx = p.x - ARENA.cx, dz = p.z;
+        const r = Math.hypot(dx, dz) || 1;
+        v.x += (-dz / r) * 1.1 - (dx / r) * push;
+        v.z += (dx / r) * 1.1 - (dz / r) * push;
+        v.y -= 1.3;
+        if (attempt >= 3) { p.x = ARENA.cx + dx * 0.55; p.z = dz * 0.55; v.y -= 1.4; }
+        return;
+      }
+      if (p.y > ARENA.rimY + 0.1) {
+        // hopper / wheel exit zone: push toward the arena center
+        v.x += (WHEEL_CX - p.x) * 0.8; v.y -= 1.0; v.z -= p.z * 0.8;
+        return;
+      }
+      if (inFinal(p)) {
+        const dx = p.x - FIN.cx, dz = p.z;
+        const r = Math.hypot(dx, dz) || 1;
+        v.x += (-dz / r) * 1.1 - (dx / r) * push;
+        v.z += (dx / r) * 1.1 - (dz / r) * push;
+        v.y -= 1.3;
+        if (attempt >= 3) { p.x = FIN.cx + dx * 0.7; p.z = dz * 0.7; v.y -= 1.4; }
+        return;
+      }
+      if (p.y > HG.yRoofEdge - 0.1) {
+        // V hourglass / stepped cascade: upper V pushes to the gap, treads push along their slope
+        if (p.y > HG.yThroat + 0.05) v.x += (p.x < HG.cx ? 1 : -1) * push;
+        else { v.y -= 2.4; v.x += (HG.cx - p.x) * 0.8; }     // past the lip: fall onto the bounce bar
+        v.y -= 1.0; v.z -= p.z * 0.8;
+        if (attempt >= 4 && Math.hypot(v.x, v.y, v.z) < 0.6) { p.set(HG.cx + jit(rng, 0.25), HG.yThroat - 0.45, p.z * 0.4); v.set(0, -2.4, 0); }
+        return;
+      }
+      v.y -= 2.0;
     },
-    rescue(ball) {
+    rescue(ball, race) {
       const p = ball.body.position;
       const v = ball.body.velocity;
+      const rnd = (race && race.rng) || Math.random;
       ball.body.angularVelocity.set(0, 0, 0);
-      if (p.y < bowl.throatY - 0.25) {
-        p.set(CX + (Math.random() - 0.5) * 0.3, bowl.throatY - 0.5, (Math.random() - 0.5) * 0.3);
-        v.set(0, -2, 0);
-      } else if (inBowl(p) || p.y <= bowl.rimY + 0.1) {
-        const th = Math.atan2(p.z, p.x - CX);
-        const rr = 2.2;
-        p.set(CX + Math.cos(th) * rr, bowl.yOf(rr) + 0.4, Math.sin(th) * rr);
-        v.set(-Math.sin(th) * 3.0, 0, Math.cos(th) * 3.0);
-      } else if (inMidBowl(p) || (p.y <= midBowl.rimY + 0.1 && p.y > midBowl.throatY - 0.25)) {
-        const th = Math.atan2(p.z, p.x - CX);
+      if (p.y < finY + 0.1) {
+        p.set(FIN.cx + jit(rnd, 0.2), finY - 0.25, jit(rnd, 0.2));
+        v.set(0, -2.2, 0);
+      } else if (p.y < FIN.rimY + 0.2) {
+        const th = Math.atan2(p.z, p.x - FIN.cx);
         const rr = 2.0;
-        p.set(CX + Math.cos(th) * rr, midBowl.yOf(rr) + 0.4, Math.sin(th) * rr);
+        p.set(FIN.cx + Math.cos(th) * rr, FIN.yOf(rr) + 0.4, Math.sin(th) * rr);
         v.set(-Math.sin(th) * 3.0, 0, Math.cos(th) * 3.0);
-      } else if (inSaucer(p) || (p.y < upper.throatY && p.y > saucer.rimY)) {
-        const dx = p.x - SCX, dz = p.z;
-        const th = Math.atan2(dz, dx);
-        const rr = 1.9;
-        p.set(SCX + Math.cos(th) * rr, saucer.yOf(rr) + 0.4, Math.sin(th) * rr);
-        v.set(-Math.sin(th) * 2.8, 0, Math.cos(th) * 2.8);
-      } else if (inChute(p)) {
-        const k = rampAtY(p.y);
-        const R = rampInfo[k];
-        p.set(R.cx, R.cy + 0.4, 0);
-        v.set(R.lx[0] * 1.6, R.lx[1] * 1.6, 0);
+      } else if (p.y < HG.yTop + 0.1) {
+        p.set(HG.cx + (rnd() - 0.5) * 3.0, HG.yTop + 0.5, (rnd() - 0.5) * 1.6);
+        v.set(0, -1.5, 0);
+      } else if (p.y < ARENA.rimY + 0.15) {
+        const th = Math.atan2(p.z, p.x - ARENA.cx);
+        const rr = 2.2;
+        p.set(ARENA.cx + Math.cos(th) * rr, ARENA.yOf(rr) + 0.4, Math.sin(th) * rr);
+        v.set(-Math.sin(th) * 3.0, 0, Math.cos(th) * 3.0);
+      } else if (p.y < MID.throatY + 0.15) {
+        p.set(WHEEL_CX + (rnd() - 0.5) * 0.4, WHEEL_CY + 1.3, (rnd() - 0.5) * 0.4);
+        v.set(0, -1.5, 0);
+      } else if (p.y < MID.rimY + 0.15) {
+        const th = Math.atan2(p.z, p.x - MID.cx) + 1.4;
+        const rr = 1.8;
+        p.set(MID.cx + Math.cos(th) * rr, MID.yOf(rr) + 0.4, Math.sin(th) * rr);
+        v.set(-Math.sin(th) * 3.0, 0, Math.cos(th) * 3.0);
+      } else if (p.y < -0.80) {
+        const R = p.y > -2.3 ? Z_RAMPS[0] : Z_RAMPS[1];
+        p.set(R.cx, R.cy + 1.0, (rnd() - 0.5) * 1.2);
+        v.set(R.lx[0] * 2.4, R.lx[1] * 2.4, 0);
+      } else if (p.y < 3.0) {
+        const pt = laneSurf(LANE_TOP_X - (0.8 + rnd() * 2.4), p.z >= 0 ? 1 : -1, 0.5);
+        p.set(pt[0], pt[1], pt[2]);
+        v.set(laneDown[0] * 1.8, laneDown[1] * 1.8, 0);
       } else {
-        p.set(3.0, upper.yOf(3.0) + 0.3, 0);
+        p.set(0, upper.yOf(3.0) + 0.3, 0);
         v.set(0, 0, 2.6);
       }
     },
     finish(p) {
-      return p.y < bowl.throatY - 0.35 && Math.hypot(p.x - CX, p.z) < 2.0;
+      return p.y < finY + 0.01 && Math.hypot(p.x - FIN.cx, p.z) < 2.0;
     },
     progress(p) {
-      const yMid = midBowl.throatY;
-      if (p.y >= yMid) return clamp(0.5 * (topRef - p.y) / (topRef - yMid), 0, 0.5);
-      return clamp(0.5 + 0.5 * (yMid - p.y) / (yMid - finY), 0.5, 1);
+      return progressOf(p);
     },
   };
   return course;
