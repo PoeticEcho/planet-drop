@@ -1,0 +1,18 @@
+{
+  "name": "planet-drop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "행성 룰렛 (Planet Drop) — 3D space planet marble race roulette built with Three.js and cannon-es",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "serve": "python3 -m http.server 4173 --directory dist",
+    "sim-test": "node scripts/sim-test.mjs"
+  },
+  "dependencies": {
+    "cannon-es": "^0.20.0",
+    "esbuild": "^0.24.0",
+    "three": "^0.170.0"
+  }
+}

@@ -1,0 +1,15 @@
+import { Race } from '../../src/core/race.js';
+import { buildCourse } from '../../src/courses/index.js';
+import { presetList } from '../../src/core/participants.js';
+const cid = process.argv[2] || "slalom", n = +(process.argv[3] || 30), seed = +(process.argv[4] || 1);
+const course = buildCourse(cid);
+const origRescue = course.rescue;
+let oobs = [];
+course.rescue = (ball, race) => { oobs.push(`t=${race.time.toFixed(2)} #${ball.num} p=(${ball.body.position.x.toFixed(2)},${ball.body.position.y.toFixed(2)},${ball.body.position.z.toFixed(2)}) |v|=${ball.body.velocity.length().toFixed(1)}`); return origRescue(ball, race); };
+const race = new Race();
+race.loadCourse(course, presetList(n).map(name => ({name, weight:1})));
+race.setPick('last', 1);
+race.start(seed);
+while (race.state === 'racing') race.advance(0.1, 1);
+console.log(oobs.slice(0, 24).join('\n'));
+console.log('total oob', oobs.length, 'stuck', race.stats.stuck, 'time', race.time.toFixed(1));

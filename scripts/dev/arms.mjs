@@ -1,0 +1,15 @@
+import { Race } from '../../src/core/race.js';
+import { buildCourse } from '../../src/courses/index.js';
+import { presetList } from '../../src/core/participants.js';
+const course = buildCourse('funnel');
+const race = new Race();
+race.loadCourse(course, presetList(9).map(name => ({name, weight:1})));
+race.setPick('last', 1);
+let hits = {};
+race.on('impact', (ball, tag, impact, kicked) => { hits[tag] = (hits[tag]||0)+1; });
+race.start(77);
+console.log('kinematics', race.kinematics.length, race.kinematics.map(k => k.body.type + ':' + k.speed));
+for (let i=0;i<5;i++) race.advance(0.1,1);
+console.log('q after 0.5s', race.kinematics.map(k => [k.body.quaternion.x, k.body.quaternion.y, k.body.quaternion.z, k.body.quaternion.w].map(v=>+v.toFixed(3))));
+while (race.state === 'racing') race.advance(0.1, 1);
+console.log('hits', hits, 'stuck', race.stats.stuck, 'time', race.time.toFixed(1));

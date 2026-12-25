@@ -1,0 +1,592 @@
+// 행성 룰렛 (Planet Drop) — main entry: UI wiring, render loop, race orchestration.
+import './style.css';
+import * as THREE from 'three';
+import { Race } from './core/race.js';
+import { buildCourse, COURSE_META } from './courses/index.js';
+import { parseParticipants, presetText, MAX_PARTICIPANTS, MIN_PARTICIPANTS } from './core/participants.js';
+import { marbleSpec, createMarbleObject, renderPortrait, initMarbleAssets } from './render/marbles.js';
+import { buildCourseView } from './render/course-view.js';
+import { createStage } from './render/scene.js';
+import { Particles } from './render/effects.js';
+import { Sound } from './audio.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const _euler = new THREE.Euler();
+
+const canvas = $('stage');
+const stage = createStage(canvas);
+const { renderer, scene, camera, rig } = stage;
+initMarbleAssets();
+
+const race = new Race();
+const sound = new Sound();
+const particles = new Particles(scene);
+
+const app = {
+  courseId: 'funnel',
+  course: null,
+  courseView: null,
+  marbles: [],
+  state: 'idle',
+  speed: 1,
+  cameraMode: 'top',
+  pickMode: 'first',
+  pickN: 3,
+  nameText: presetText(9),
+  countdownTimer: null,
+  boardTimer: 0,
+  t: 0,
+  lastWinner: null,
+  modalTimer: null,
+  toastTimer: null,
+};
+
+// ---------------------------------------------------------------- helpers
+function swatchOf(ball) { return marbleSpec(ball.num).swatch; }
+
+function toast(msg, ms = 1800) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(app.toastTimer);
+  app.toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+function portalPoint(course) {
+  const p = course.solids.find((s) => s.style && s.style.kind === 'portal');
+  return p ? p.pos : course.view.center;
+}
+
+// ---------------------------------------------------------------- race setup
+function disposeMarble(m) {
+  scene.remove(m.obj.body);
+  scene.remove(m.obj.badge);
+  m.obj.mat.dispose(); m.obj.tex.dispose(); m.obj.badgeMat.map.dispose(); m.obj.badgeMat.dispose(); m.obj.halo.material.dispose();
+}
+
+function loadRace() {
+  clearCountdown();
+  clearTimeout(app.modalTimer);
+  hideWinner(true);
+  if (app.courseView) { app.courseView.dispose(); app.courseView = null; }
+  for (const m of app.marbles) disposeMarble(m);
+  app.marbles = [];
+
+  app.course = buildCourse(app.courseId);
+  const parsed = parseParticipants(app.nameText);
+  let list = parsed.list;
+  if (list.length > MAX_PARTICIPANTS) list = list.slice(0, MAX_PARTICIPANTS);
+  if (list.length < MIN_PARTICIPANTS) { app.nameText = presetText(9); list = parseParticipants(app.nameText).list; }
+
+  race.loadCourse(app.course, list);
+  race.setPick(app.pickMode, Math.min(app.pickN, list.length));
+  app.courseView = buildCourseView(scene, app.course, race.world);
+
+  const low = stage.soft && list.length > 45;
+  for (let i = 0; i < list.length; i++) {
+    const spec = marbleSpec(i + 1);
+    const obj = createMarbleObject(spec, { low });
+    scene.add(obj.body);
+    scene.add(obj.badge);
+    app.marbles.push({ obj, spec, fade: 1 });
+  }
+  const badgeScale = list.length > 60 ? 0.3 : list.length > 30 ? 0.36 : 0.42;
+  for (const m of app.marbles) m.obj.badge.scale.set(badgeScale, badgeScale, 1);
+
+  app.state = 'idle';
+  app.speed = 1;
+  $('btnSpeed').classList.remove('is-on');
+  $('btnSpeed').setAttribute('aria-pressed', 'false');
+  rig.setCourse(app.course);
+  rig.snap();
+  syncMarbles(0, true);
+  rig.update(0.016);
+  updateHudAll();
+  updateStartButton();
+}
+
+function setCourse(id) {
+  if (!COURSE_META.some((c) => c.id === id)) return;
+  if (id === app.courseId && app.course) return;
+  app.courseId = id;
+  for (const b of document.querySelectorAll('#courseTabs .ctab')) b.classList.toggle('is-active', b.dataset.course === id);
+  loadRace();
+}
+
+// ---------------------------------------------------------------- marble sync
+function syncMarbles(dt, snap = false) {
+  const idle = app.state === 'idle' || app.state === 'countdown' || snap;
+  for (let i = 0; i < app.marbles.length; i++) {
+    const m = app.marbles[i];
+    const b = race.balls[i];
+    if (!b) continue;
+    const body = b.body;
+    if (b.finished) {
+      m.fade = Math.max(0, m.fade - dt * 3.4);
+      const p = b.lastPos;
+      m.obj.body.visible = m.fade > 0.02;
+      m.obj.body.position.set(p[0], p[1], p[2]);
+      m.obj.body.scale.setScalar(Math.max(0.02, m.fade));
+      m.obj.badge.visible = m.fade > 0.25;
+      m.obj.badge.position.set(p[0], p[1] + 0.8, p[2]);
+      continue;
+    }
+    const p = body.position;
+    m.obj.body.visible = true;
+    m.obj.body.scale.setScalar(1);
+    m.obj.body.position.set(p.x, p.y, p.z);
+    if (idle) {
+      _euler.set(0.32, app.t * 0.55 + i * 0.61, 0.14);
+      m.obj.body.quaternion.setFromEuler(_euler);
+    } else {
+      const q = body.quaternion;
+      m.obj.body.quaternion.set(q.x, q.y, q.z, q.w);
+    }
+    m.obj.badge.visible = true;
+    const lift = m.spec.ring && (m.spec.ring.tilt < 45) ? 0.96 : 0.8;
+    m.obj.badge.position.set(p.x, p.y + lift, p.z);
+  }
+}
+
+// ---------------------------------------------------------------- HUD
+function updateCourseTabs() {
+  for (const b of document.querySelectorAll('#courseTabs .ctab')) b.classList.toggle('is-active', b.dataset.course === app.courseId);
+}
+
+function rowHtml(s) {
+  const sw = swatchOf(s.ball);
+  const pct = s.finished ? '완주' : Math.round(s.progress * 100) + '%';
+  return `<li class="brow${s.finished ? ' is-win' : ''}"><span class="rk">${s.rank}</span>` +
+    `<span class="sw" style="background:${sw};color:${sw}"></span>` +
+    `<span class="nm">${esc(s.ball.name)}</span><span class="pc">${pct}</span></li>`;
+}
+
+function renderBoard() {
+  const topEl = $('boardTop'), botEl = $('boardBottom'), sepEl = $('boardSep');
+  const board = $('board');
+  const n = race.balls.length;
+  let st;
+  if (app.state === 'idle' || app.state === 'countdown') {
+    st = race.balls.map((b, i) => ({ ball: b, rank: i + 1, progress: 0, finished: false }));
+  } else {
+    st = race.standings();
+  }
+  let top, bottom;
+  if (st.length <= 4) { top = st; bottom = []; }
+  else if (st.length <= 6) { top = st.slice(0, 3); bottom = st.slice(3); }
+  else { top = st.slice(0, 3); bottom = st.slice(-3); }
+  topEl.innerHTML = top.map(rowHtml).join('');
+  botEl.innerHTML = bottom.map(rowHtml).join('');
+  sepEl.hidden = bottom.length === 0;
+  board.classList.toggle('is-idle', app.state === 'idle' || app.state === 'countdown');
+  board.classList.toggle('is-racing', app.state === 'racing');
+
+  const title = $('boardTitle'), meta = $('boardMeta');
+  if (app.state === 'idle' || app.state === 'countdown') { title.textContent = '출전 명단'; meta.textContent = `${n}명`; }
+  else if (app.state === 'racing') { title.textContent = '실시간 순위'; meta.textContent = `남은 ${race.activeCount()}`; }
+  else { title.textContent = '최종 결과'; meta.textContent = `완주 ${race.finishOrder.length}`; }
+}
+
+function modeLabel() {
+  if (app.pickMode === 'last') return '🐢 꼴찌 뽑기';
+  if (app.pickMode === 'topN') return `🏁 선착순 ${Math.min(app.pickN, race.balls.length || app.pickN)}명`;
+  return '🎯 1등 뽑기';
+}
+
+function updateHudAll() {
+  $('setupCount').textContent = String(race.balls.length);
+  $('modeChip').textContent = modeLabel();
+  renderBoard();
+  updateStartButton();
+}
+
+function updateStartButton() {
+  const btn = $('btnStart'), ico = $('startIco'), txt = $('startTxt'), clock = $('raceClock');
+  const s = app.state;
+  if (s === 'idle') {
+    btn.classList.remove('is-racing'); btn.disabled = false;
+    ico.textContent = '▶'; txt.textContent = '출발!'; clock.textContent = '';
+  } else if (s === 'countdown') {
+    btn.classList.add('is-racing'); btn.disabled = true;
+    ico.textContent = '✦'; txt.textContent = '준비…'; clock.textContent = '';
+  } else if (s === 'racing') {
+    btn.classList.add('is-racing'); btn.disabled = true;
+    ico.textContent = '⏱'; txt.textContent = app.speed === 2 ? '2배속 질주' : '질주 중';
+    clock.textContent = race.time.toFixed(1) + 's';
+  } else {
+    btn.classList.remove('is-racing'); btn.disabled = false;
+    ico.textContent = '↻'; txt.textContent = '다시 돌리기'; clock.textContent = race.time.toFixed(1) + 's';
+  }
+}
+
+// ---------------------------------------------------------------- countdown / start / reset
+function showCount(text) {
+  const el = $('countdown'), sp = $('countdownText');
+  sp.textContent = text;
+  el.hidden = false;
+  sp.style.animation = 'none';
+  void sp.offsetWidth; // restart pop animation
+  sp.style.animation = '';
+}
+function hideCount() { $('countdown').hidden = true; }
+function clearCountdown() {
+  if (app.countdownTimer) { clearInterval(app.countdownTimer); app.countdownTimer = null; }
+  hideCount();
+}
+
+function beginRace() {
+  if (app.state === 'countdown' || app.state === 'racing') return;
+  hideWinner(); hideSheet();
+  sound.ensure(); sound.click();
+  particles.clear();
+  for (const m of app.marbles) m.fade = 1;
+  app.state = 'countdown';
+  updateStartButton();
+  renderBoard();
+  let n = 3;
+  showCount(String(n)); sound.count(n);
+  app.countdownTimer = setInterval(() => {
+    n--;
+    if (n > 0) { showCount(String(n)); sound.count(n); }
+    else if (n === 0) { showCount('출발!'); sound.count(0); }
+    else {
+      clearInterval(app.countdownTimer); app.countdownTimer = null; hideCount();
+      doStart();
+    }
+  }, 380);
+}
+
+function doStart() {
+  const seed = (Math.floor(Math.random() * 0xffffffff)) >>> 0;
+  race.start(seed);
+  app.state = 'racing';
+  app.boardTimer = 0;
+  app.fadeDone = false;
+  syncMarbles(0);
+  updateStartButton();
+  renderBoard();
+}
+
+function resetRace() {
+  clearCountdown();
+  clearTimeout(app.modalTimer);
+  app.state = 'idle';
+  loadRace();
+}
+
+// ---------------------------------------------------------------- race events
+race.on('impact', (ball, tag, impact, kicked) => {
+  sound.blip(tag, impact, ball.idx);
+  if (kicked && app.state === 'racing' && Math.random() < 0.35) {
+    const p = ball.body.position;
+    particles.spark([p.x, p.y, p.z], tag === 'bumper' || tag === 'asteroid' ? '#ff8fe0' : '#7fe9ff', 3, 2.6);
+  }
+});
+
+race.on('finish', (ball) => {
+  sound.finish(ball.rank);
+  const pt = portalPoint(app.course);
+  particles.burst([ball.lastPos[0], ball.lastPos[1], ball.lastPos[2]], { count: 26, speed: 5.5, up: 1, life: 0.9, depth: 0.5 });
+  if (ball.rank === 1) particles.burst(pt, { count: 90, speed: 8.5, up: 1.1, life: 1.5 });
+});
+
+race.on('done', (result) => onRaceDone(result));
+
+function onRaceDone(result) {
+  if (app.state !== 'racing') return;
+  app.state = 'done';
+  app.lastWinner = result;
+  sound.fanfare();
+  const pt = portalPoint(app.course);
+  particles.burst(pt, { count: 240, speed: 11, up: 1.2, life: 2.3, depth: 0.8 });
+  updateStartButton();
+  renderBoard();
+  clearTimeout(app.modalTimer);
+  app.modalTimer = setTimeout(() => showWinner(result), 520);
+}
+
+// ---------------------------------------------------------------- winner modal
+function showWinner(result) {
+  const winners = result.winners;
+  const main = winners[0];
+  const n = race.balls.length;
+  $('wKicker').textContent = result.mode === 'last' ? '🐢 꼴찌 당첨' : result.mode === 'topN' ? `🏁 선착순 ${result.pickN}명` : '🏆 1등 당첨';
+  const img = $('wPortrait');
+  try { img.src = renderPortrait(marbleSpec(main.num)); } catch (e) { img.removeAttribute('src'); }
+  img.alt = main.name;
+  $('wName').textContent = main.name;
+  const t = result.time.toFixed(1);
+  $('wSub').textContent = result.mode === 'last'
+    ? `꼴찌 완주 ${t}초 · ${n}명 중 ${n}위`
+    : result.mode === 'topN'
+      ? `선착순 ${result.pickN}명 · ${t}초`
+      : `완주 ${t}초 · ${n}명 중 1위`;
+
+  const order = result.order;
+  let rows;
+  if (result.mode === 'topN') rows = order.slice(0, result.pickN);
+  else if (result.mode === 'last') rows = order.slice(-3);
+  else rows = order.slice(0, 3);
+  $('wList').innerHTML = rows.map((b) => {
+    const sw = swatchOf(b);
+    return `<li><span class="r">${b.rank}위</span><span class="sw" style="background:${sw}"></span><span class="n">${esc(b.name)}</span><span class="t">${b.finishTime.toFixed(1)}초</span></li>`;
+  }).join('');
+  $('wList').hidden = rows.length <= 1 && result.mode !== 'topN';
+  $('winnerBackdrop').hidden = false;
+  // extra confetti after the modal pops
+  const pt = portalPoint(app.course);
+  setTimeout(() => particles.burst(pt, { count: 120, speed: 10, up: 1.0, life: 1.8 }), 120);
+}
+
+function hideWinner(silent = false) {
+  $('winnerBackdrop').hidden = true;
+  if (!silent && app.state === 'done') { /* keep state */ }
+}
+
+// ---------------------------------------------------------------- setup sheet
+function openSheet() {
+  const ta = $('namesInput');
+  ta.value = app.nameText;
+  $('pickN').value = String(app.pickN);
+  $('pickNField').hidden = app.pickMode !== 'topN';
+  for (const b of document.querySelectorAll('#pickSeg button')) b.classList.toggle('is-active', b.dataset.mode === app.pickMode);
+  $('sheetError').hidden = true;
+  updateSheetInfo();
+  $('setupBackdrop').hidden = false;
+}
+function hideSheet() { $('setupBackdrop').hidden = true; }
+
+function updateSheetInfo() {
+  const { list, truncated } = parseParticipants($('namesInput').value);
+  const info = $('namesInfo');
+  const n = list.length;
+  let msg = `${n}명 · 1~9번은 태양계 행성, 10번부터 자동 생성 우주 마블`;
+  if (n > 9) msg = `${n}명 · 1~9번 태양계 행성 + ${n - 9}개 자동 생성 우주 마블`;
+  if (truncated > 0) msg += ` (최대 ${MAX_PARTICIPANTS}명 — ${truncated}명 제외)`;
+  info.textContent = msg;
+  // mark active quick preset
+  for (const b of document.querySelectorAll('#quickPresets button')) {
+    b.classList.toggle('is-active', presetText(+b.dataset.n) === $('namesInput').value.replace(/\r/g, '').trim());
+  }
+}
+
+function applySheet() {
+  const err = $('sheetError');
+  const parsed = parseParticipants($('namesInput').value);
+  if (parsed.list.length < MIN_PARTICIPANTS) {
+    err.textContent = `참가자를 최소 ${MIN_PARTICIPANTS}명 입력해 주세요.`;
+    err.hidden = false;
+    return;
+  }
+  const list = parsed.list.slice(0, MAX_PARTICIPANTS);
+  app.nameText = list.map((p) => (p.weight !== 1 ? `${p.name}*${p.weight}` : p.name)).join('\n');
+  app.pickN = Math.max(1, Math.min(list.length, Math.max(1, parseInt($('pickN').value, 10) || 1)));
+  err.hidden = true;
+  hideSheet();
+  loadRace();
+  toast(parsed.truncated ? `${MAX_PARTICIPANTS}명으로 맞췄어요 · ${app.pickMode === 'last' ? '꼴찌' : app.pickMode === 'topN' ? '선착순 ' + app.pickN + '명' : '1등'} 뽑기` : `${list.length}명 준비 완료!`);
+}
+
+function setPickMode(mode) {
+  app.pickMode = mode;
+  for (const b of document.querySelectorAll('#pickSeg button')) b.classList.toggle('is-active', b.dataset.mode === mode);
+  $('pickNField').hidden = mode !== 'topN';
+  race.setPick(mode, app.pickN);
+  $('modeChip').textContent = modeLabel();
+}
+
+// ---------------------------------------------------------------- camera helpers
+function computeFollow(lp) {
+  const cf = app.course.camera;
+  if (typeof cf.follow === 'function') return cf.follow(lp);
+  const off = cf.follow.offset, look = cf.follow.look;
+  return { pos: [lp[0] + off[0], lp[1] + off[1], lp[2] + off[2]], target: [lp[0] + look[0], lp[1] + look[1], lp[2] + look[2]] };
+}
+
+function leaderPos() {
+  if (app.state !== 'racing' && app.state !== 'done') return null;
+  const st = race.standings();
+  const leader = st.find((s) => !s.finished);
+  if (leader) { const p = leader.ball.body.position; return [p.x, p.y, p.z]; }
+  if (race.finishOrder.length) return race.finishOrder[race.finishOrder.length - 1].lastPos;
+  return null;
+}
+
+function setCamera(mode) {
+  app.cameraMode = mode;
+  rig.setMode(mode);
+  for (const b of document.querySelectorAll('#camSeg button')) b.classList.toggle('is-active', b.dataset.cam === mode);
+  if (mode === 'follow') {
+    const lp = leaderPos();
+    if (!lp) toast('출발하면 선두 구슬을 추격합니다');
+  }
+}
+
+// ---------------------------------------------------------------- layout / resize
+function onResize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, stage.soft ? 1 : 2);
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(w, h, false);
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+  const topH = document.querySelector('.topbar').offsetHeight;
+  const dockH = document.querySelector('.dock').offsetHeight;
+  rig.setViewport(w, h, { top: topH, bottom: dockH - 6 });
+  rig.snap();
+}
+
+// ---------------------------------------------------------------- render loop
+let lastT = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+  lastT = now;
+  app.t += dt;
+
+  if (!app.paused && (app.state === 'racing' || app.state === 'idle' || app.state === 'countdown')) {
+    race.advance(dt, app.state === 'racing' ? app.speed : 1);
+  }
+  if (app.courseView) app.courseView.update(dt, app.t);
+  syncMarbles(dt);
+  particles.update(dt);
+
+  for (const l of stage.starLayers) {
+    l.mat.opacity = l.base * (0.8 + 0.2 * Math.sin(app.t * 1.25 + l.phase));
+    l.pts.rotation.y += l.speed * dt * 0.25;
+  }
+  stage.nebula.rotation.z += dt * 0.004;
+
+  if (app.cameraMode === 'follow') {
+    const lp = leaderPos();
+    if (lp) {
+      const f = computeFollow(lp);
+      rig.follow = { pos: new THREE.Vector3(f.pos[0], f.pos[1], f.pos[2]), target: new THREE.Vector3(f.target[0], f.target[1], f.target[2]) };
+    } else rig.follow = null;
+  } else rig.follow = null;
+  rig.update(dt);
+
+  if (app.state === 'racing') {
+    app.boardTimer += dt;
+    if (app.boardTimer >= 0.2) { app.boardTimer = 0; renderBoard(); updateStartButton(); }
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- bind UI
+function bind() {
+  $('courseTabs').addEventListener('click', (e) => {
+    const b = e.target.closest('.ctab'); if (!b) return;
+    sound.click();
+    setCourse(b.dataset.course);
+  });
+  $('btnSetup').addEventListener('click', () => { sound.click(); openSheet(); });
+  $('sheetClose').addEventListener('click', hideSheet);
+  $('setupBackdrop').addEventListener('click', (e) => { if (e.target.id === 'setupBackdrop') hideSheet(); });
+  $('namesInput').addEventListener('input', updateSheetInfo);
+  $('quickPresets').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    $('namesInput').value = presetText(+b.dataset.n);
+    updateSheetInfo();
+  });
+  $('pickSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    setPickMode(b.dataset.mode);
+  });
+  $('pickNDec').addEventListener('click', () => { const i = $('pickN'); i.value = String(Math.max(1, (+i.value || 1) - 1)); });
+  $('pickNInc').addEventListener('click', () => { const i = $('pickN'); i.value = String(Math.min(MAX_PARTICIPANTS, (+i.value || 1) + 1)); });
+  $('pickN').addEventListener('change', () => { const i = $('pickN'); i.value = String(Math.max(1, Math.min(MAX_PARTICIPANTS, parseInt(i.value, 10) || 1))); });
+  $('btnApply').addEventListener('click', () => { sound.click(); applySheet(); });
+
+  $('camSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    sound.click();
+    setCamera(b.dataset.cam);
+  });
+  $('btnSpeed').addEventListener('click', () => {
+    app.speed = app.speed === 1 ? 2 : 1;
+    const on = app.speed === 2;
+    $('btnSpeed').classList.toggle('is-on', on);
+    $('btnSpeed').setAttribute('aria-pressed', String(on));
+    sound.click();
+    updateStartButton();
+  });
+  $('btnSound').addEventListener('click', () => {
+    const on = !sound.enabled;
+    sound.enabled = on;
+    sound.setEnabled(on);
+    $('btnSound').classList.toggle('is-on', on);
+    $('btnSound').classList.toggle('is-off', !on);
+    $('btnSound').textContent = on ? '🔊' : '🔇';
+    $('btnSound').setAttribute('aria-pressed', String(on));
+    try { localStorage.setItem('planet-drop-sound', on ? '1' : '0'); } catch (e) { /* ignore */ }
+    if (on) sound.click();
+  });
+  $('btnReset').addEventListener('click', () => { sound.click(); resetRace(); });
+  $('btnStart').addEventListener('click', () => {
+    if (app.state === 'idle') beginRace();
+    else if (app.state === 'done') { hideWinner(); beginRace(); }
+  });
+  $('btnAgain').addEventListener('click', () => { sound.click(); hideWinner(); beginRace(); });
+  $('btnCloseWinner').addEventListener('click', hideWinner);
+  $('winnerBackdrop').addEventListener('click', (e) => { if (e.target.id === 'winnerBackdrop') hideWinner(); });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { if (!$('setupBackdrop').hidden) hideSheet(); else if (!$('winnerBackdrop').hidden) hideWinner(); }
+    if (e.code === 'Space' && $('setupBackdrop').hidden && $('winnerBackdrop').hidden) {
+      e.preventDefault();
+      if (app.state === 'idle' || app.state === 'done') { hideWinner(); beginRace(); }
+    }
+  });
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', () => setTimeout(onResize, 120));
+}
+
+// ---------------------------------------------------------------- boot
+try {
+  const saved = localStorage.getItem('planet-drop-sound');
+  if (saved === '0') { sound.enabled = false; $('btnSound').classList.remove('is-on'); $('btnSound').classList.add('is-off'); $('btnSound').textContent = '🔇'; $('btnSound').setAttribute('aria-pressed', 'false'); }
+} catch (e) { /* ignore */ }
+
+bind();
+loadRace();
+onResize();
+requestAnimationFrame((t) => { lastT = t; requestAnimationFrame(frame); });
+
+// debug / verification hooks
+window.__planetDrop = {
+  get state() { return app.state; },
+  get race() { return race; },
+  get app() { return app; },
+  get rig() { return rig; },
+  get camera() { return camera; },
+  setCourse, beginRace, resetRace, setCamera, setPickMode,
+  loadRace,
+  pause(v) { app.paused = !!v; },
+  applyNames(text) { app.nameText = text; loadRace(); },
+  snapshot() {
+    const r = race;
+    return {
+      state: app.state,
+      course: app.courseId,
+      n: r.balls.length,
+      pickMode: r.pickMode, pickN: r.pickN,
+      time: +r.time.toFixed(2),
+      finished: r.finishOrder.map((b) => ({ num: b.num, name: b.name, rank: b.rank, t: +b.finishTime.toFixed(2) })),
+      active: r.activeCount(),
+      stats: r.stats,
+      cameraMode: app.cameraMode, speed: app.speed,
+      viewport: { w: innerWidth, h: innerHeight },
+      scroll: { doc: document.documentElement.scrollHeight, body: document.body.scrollHeight, ih: window.innerHeight },
+      renderer: { soft: stage.soft, calls: renderer.info.render.calls, tris: renderer.info.render.triangles },
+    };
+  },
+  // fast-forward the simulation (for screenshots): advance sim to targetTime seconds
+  stepTo(targetTime) {
+    let guard = 0;
+    while (race.state === 'racing' && race.time < targetTime && guard++ < 5000) {
+      race.advance(0.05, 1);
+    }
+    syncMarbles(0);
+  },
+};

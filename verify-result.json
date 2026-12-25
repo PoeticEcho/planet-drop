@@ -1,0 +1,402 @@
+{
+ "checks": [
+  {
+   "name": "A1 initial state idle / funnel / 9 participants",
+   "ok": true,
+   "detail": "{'state': 'idle', 'course': 'funnel', 'n': 9, 'pickMode': 'first', 'pickN': 3, 'time': 0, 'finished': [], 'active': 0, 'stats': {'impacts': 0, 'boosts': 0, 'stuck': 0, 'rescues': 0, 'maxSpeed': 0, 'oob': 0}, 'cameraMode': 'top', 'speed': 1, 'viewport': {'w': 1280, 'h': 800}, 'scroll': {'doc': 800, 'body': 800, 'ih': 800}, 'renderer': {'soft': True, 'calls': 118, 'tris': 40672}}"
+  },
+  {
+   "name": "A2 #1-9 are the Solar System planets in order",
+   "ok": true,
+   "detail": "[{'num': 1, 'name': '수성', 'isPlanet': True, 'style': 'mercury', 'h0': 30, 'ring': False, 'swatch': '#b9b4ac', 'texBytes': 131072}, {'num': 2, 'name': '금성', 'isPlanet': True, 'style': 'venus', 'h0': 44, 'ring': False, 'swatch': '#f0c56a', 'texBytes': 131072}, {'num': 3, 'name': '지구', 'isPlanet': True, 'style': 'earth', 'h0': 205, 'ring': False, 'swatch': '#4ea8ff', 'texBytes': 131072}, {'num': 4, '"
+  },
+  {
+   "name": "A3 Saturn & Uranus carry 3D rings",
+   "ok": true,
+   "detail": "({'num': 6, 'name': '토성', 'isPlanet': True, 'style': 'saturn', 'h0': 45, 'ring': True, 'swatch': '#ffd98a', 'texBytes': 131072}, {'num': 7, 'name': '천왕성', 'isPlanet': True, 'style': 'uranus', 'h0': 184, 'ring': True, 'swatch': '#7fe3ee', 'texBytes': 131072})"
+  },
+  {
+   "name": "A4 no page scroll on desktop",
+   "ok": true,
+   "detail": "{'doc': 800, 'body': 800, 'ih': 800}"
+  },
+  {
+   "name": "A5 webgl renderer alive (draw calls > 50)",
+   "ok": true,
+   "detail": "{'soft': True, 'calls': 118, 'tris': 40672}"
+  },
+  {
+   "name": "A6 Start button enters countdown",
+   "ok": true,
+   "detail": "countdown"
+  },
+  {
+   "name": "A7 countdown finishes → racing (real loop)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "A8 live leaderboard shows top3 + bottom3",
+   "ok": true,
+   "detail": "{'top': 3, 'bottom': 3, 'names': ['천왕성', '명왕성', '금성', '화성', '토성', '수성'], 'meta': '남은 9', 'title': '실시간 순위'}"
+  },
+  {
+   "name": "A9 board meta shows 남은 count",
+   "ok": true,
+   "detail": "남은 9"
+  },
+  {
+   "name": "A10 funnel mid-race: balls inside course, none finished yet, no oob",
+   "ok": true,
+   "detail": "{'impacts': 101, 'boosts': 0, 'stuck': 0, 'rescues': 0, 'maxSpeed': 15, 'oob': 0}"
+  },
+  {
+   "name": "A11 race completes in real time (first finisher recorded)",
+   "ok": true,
+   "detail": "[{'num': 9, 'name': '명왕성', 'rank': 1, 't': 10.73}]"
+  },
+  {
+   "name": "A12 winner modal shows the 1st finisher",
+   "ok": true,
+   "detail": "('명왕성', '🏆 1등 당첨')"
+  },
+  {
+   "name": "A13 winner portrait rendered (data URL image)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "A14 다시 돌리기 restarts the race",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "A15 reset returns to idle with fresh layout",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "A16 desktop errs: 0 console / 0 page / 0 failed / 0 external",
+   "ok": true,
+   "detail": "{'console': [], 'page': [], 'failed': [], 'external': [], 'requests': 3}"
+  },
+  {
+   "name": "B1 quick preset 15 fills names",
+   "ok": true,
+   "detail": "15명 · 1~9번 태양계 행성 + 6개 자동 생성 우주 마블"
+  },
+  {
+   "name": "B2 applied: 15 participants, idle",
+   "ok": true,
+   "detail": "(15, 'idle')"
+  },
+  {
+   "name": "B3 setup button counter shows 15",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "B4 #1-9 still planets, #10-15 are generated space marbles (distinct hues/styles)",
+   "ok": true,
+   "detail": "[{'num': 10, 'name': '마블 10', 'isPlanet': False, 'style': 'nebula', 'h0': 140.1, 'ring': False, 'swatch': 'hsla(320.08000000000015,78%,60%,1)', 'texBytes': 32768}, {'num': 11, 'name': '마블 11', 'isPlanet': False, 'style': 'comet', 'h0': 277.6, 'ring': False, 'swatch': 'hsla(80.58800000000019,78%,60%,1)', 'texBytes': 32768}, {'num': 12, 'name': '마블 12', 'isPlanet': False, 'style': 'exoplanet', 'h0':"
+  },
+  {
+   "name": "B5 idle roster lists 15명",
+   "ok": true,
+   "detail": "{'top': 3, 'bottom': 3, 'names': ['수성', '금성', '지구', '마블 13', '마블 14', '마블 15'], 'meta': '15명', 'title': '출전 명단'}"
+  },
+  {
+   "name": "B6 15-ball funnel mid-race live",
+   "ok": true,
+   "detail": "{'impacts': 122, 'boosts': 0, 'stuck': 0, 'rescues': 0, 'maxSpeed': 5.819259568876956, 'oob': 0}"
+  },
+  {
+   "name": "B7 15-ball funnel run finishes all (no timeout, no oob)",
+   "ok": true,
+   "detail": "('done', 15, {'impacts': 794, 'boosts': 0, 'stuck': 8, 'rescues': 1, 'maxSpeed': 14.16115174327816, 'oob': 0})"
+  },
+  {
+   "name": "B8 finish order is a permutation of 1..15",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "C-pinball1 course switch → idle on pinball",
+   "ok": true,
+   "detail": "('pinball', 'idle')"
+  },
+  {
+   "name": "C-pinball2 mid-race snapshot sane",
+   "ok": true,
+   "detail": "{'impacts': 42, 'boosts': 0, 'stuck': 0, 'rescues': 0, 'maxSpeed': 9.841612695798064, 'oob': 0}"
+  },
+  {
+   "name": "C-pinball3 all 9 finish, no timeout/oob",
+   "ok": true,
+   "detail": "('done', 9, 13.82, {'impacts': 101, 'boosts': 0, 'stuck': 10, 'rescues': 3, 'maxSpeed': 10.732133752758712, 'oob': 0})"
+  },
+  {
+   "name": "C-pinball4 winner modal appears",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "C-slalom1 course switch → idle on slalom",
+   "ok": true,
+   "detail": "('slalom', 'idle')"
+  },
+  {
+   "name": "C-slalom2 mid-race snapshot sane",
+   "ok": true,
+   "detail": "{'impacts': 125, 'boosts': 0, 'stuck': 1, 'rescues': 0, 'maxSpeed': 7.642993015170942, 'oob': 0}"
+  },
+  {
+   "name": "C-slalom3 all 9 finish, no timeout/oob",
+   "ok": true,
+   "detail": "('done', 9, 25.03, {'impacts': 311, 'boosts': 0, 'stuck': 2, 'rescues': 0, 'maxSpeed': 7.642993015170942, 'oob': 0})"
+  },
+  {
+   "name": "C-slalom4 winner modal appears",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "C2-funnel1 30 marbles built (9 planets + 21 distinct generated)",
+   "ok": true,
+   "detail": "30"
+  },
+  {
+   "name": "C2-funnel2 30/30 finish, no timeout, oob ≤ 1",
+   "ok": true,
+   "detail": "('done', 30, 22.93, {'impacts': 2113, 'boosts': 0, 'stuck': 60, 'rescues': 10, 'maxSpeed': 15, 'oob': 1})"
+  },
+  {
+   "name": "C2-pinball1 30 marbles built (9 planets + 21 distinct generated)",
+   "ok": true,
+   "detail": "30"
+  },
+  {
+   "name": "C2-pinball2 30/30 finish, no timeout, oob ≤ 1",
+   "ok": true,
+   "detail": "('done', 30, 17.31, {'impacts': 494, 'boosts': 0, 'stuck': 39, 'rescues': 12, 'maxSpeed': 15.728593788149917, 'oob': 0})"
+  },
+  {
+   "name": "C2-slalom1 30 marbles built (9 planets + 21 distinct generated)",
+   "ok": true,
+   "detail": "30"
+  },
+  {
+   "name": "C2-slalom2 30/30 finish, no timeout, oob ≤ 1",
+   "ok": true,
+   "detail": "('done', 30, 29.29, {'impacts': 1765, 'boosts': 0, 'stuck': 31, 'rescues': 3, 'maxSpeed': 8.591533989460512, 'oob': 0})"
+  },
+  {
+   "name": "C3-funnel1 100 marbles built",
+   "ok": true,
+   "detail": "100"
+  },
+  {
+   "name": "C3-funnel2 100/100 finish, oob ≤ 6 (auto-rescued)",
+   "ok": true,
+   "detail": "('done', 100, 44.87, {'impacts': 15729, 'boosts': 0, 'stuck': 720, 'rescues': 117, 'maxSpeed': 15, 'oob': 3})"
+  },
+  {
+   "name": "C3-pinball1 100 marbles built",
+   "ok": true,
+   "detail": "100"
+  },
+  {
+   "name": "C3-pinball2 100/100 finish, oob ≤ 6 (auto-rescued)",
+   "ok": true,
+   "detail": "('done', 100, 22.42, {'impacts': 2483, 'boosts': 0, 'stuck': 85, 'rescues': 18, 'maxSpeed': 14.351820887401166, 'oob': 1})"
+  },
+  {
+   "name": "C3-slalom1 100 marbles built",
+   "ok": true,
+   "detail": "100"
+  },
+  {
+   "name": "C3-slalom2 100/100 finish, oob ≤ 6 (auto-rescued)",
+   "ok": true,
+   "detail": "('done', 100, 33.42, {'impacts': 5642, 'boosts': 0, 'stuck': 135, 'rescues': 11, 'maxSpeed': 13.51623196174949, 'oob': 0})"
+  },
+  {
+   "name": "D1 mode chip shows 꼴찌 뽑기",
+   "ok": true,
+   "detail": "🐢 꼴찌 뽑기"
+  },
+  {
+   "name": "D2 꼴찌 뽑기: all 9 finish and the LAST finisher wins",
+   "ok": true,
+   "detail": "('수성', '수성', '🐢 꼴찌 당첨')"
+  },
+  {
+   "name": "D3 mode chip shows 선착순 3명",
+   "ok": true,
+   "detail": "🏁 선착순 3명"
+  },
+  {
+   "name": "D4 선착순 3명: exactly 3 finishers, modal lists them in order",
+   "ok": true,
+   "detail": "([{'num': 8, 'name': '해왕성', 'rank': 1, 't': 2.49}, {'num': 9, 'name': '명왕성', 'rank': 2, 't': 2.96}, {'num': 7, 'name': '천왕성', 'rank': 3, 't': 3.95}], ['해왕성', '명왕성', '천왕성'], 3)"
+  },
+  {
+   "name": "D5 follow camera active and moved near the leader",
+   "ok": true,
+   "detail": "{'mode': 'follow', 'cam': [0, 6.53, 24.25]}"
+  },
+  {
+   "name": "D6 orbit drag rotates the camera (mouse)",
+   "ok": true,
+   "detail": "(0.024006000000000343, -1.1729939999999996)"
+  },
+  {
+   "name": "D7 camera mode switch back to 전체",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "D8 2× toggle on",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "D9 2× speed advances the clock faster than real time",
+   "ok": true,
+   "detail": "(0.3000000000000001, 1.4999999999999971)"
+  },
+  {
+   "name": "D10 2× toggle off",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "D11 sound toggle off",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "D12 desktop errs across all scenarios: 0 console / 0 page / 0 failed / 0 external",
+   "ok": true,
+   "detail": "{'console': [], 'page': [], 'failed': [], 'external': [], 'requests': 3}"
+  },
+  {
+   "name": "E-384x832 zero outer scroll",
+   "ok": true,
+   "detail": "{'doc': 832, 'body': 832, 'ih': 832, 'iw': 384, 'appH': 832, 'appScroll': 832, 'dock': 102, 'top': 46}"
+  },
+  {
+   "name": "E-384x832 setup sheet fits within viewport (no page scroll)",
+   "ok": true,
+   "detail": "{'doc': 832, 'ih': 832, 'sheetH': 353.5}"
+  },
+  {
+   "name": "E-384x832 mid-race still zero outer scroll",
+   "ok": true,
+   "detail": "{'doc': 832, 'ih': 832}"
+  },
+  {
+   "name": "E-384x832 winner modal fits and no page scroll",
+   "ok": true,
+   "detail": "{'doc': 832, 'ih': 832, 'card': {'x': 48.5, 'y': 265.32501220703125, 'width': 287, 'height': 321.02996826171875, 'top': 265.32501220703125, 'right': 335.5, 'bottom': 586.35498046875, 'left': 48.5}}"
+  },
+  {
+   "name": "E-384x832 mobile errs zero",
+   "ok": true,
+   "detail": "{'console': [], 'page': [], 'failed': [], 'external': [], 'requests': 3}"
+  },
+  {
+   "name": "E-360x640 zero outer scroll",
+   "ok": true,
+   "detail": "{'doc': 640, 'body': 640, 'ih': 640, 'iw': 360, 'appH': 640, 'appScroll': 640, 'dock': 102, 'top': 46}"
+  },
+  {
+   "name": "E-360x640 setup sheet fits within viewport (no page scroll)",
+   "ok": true,
+   "detail": "{'doc': 640, 'ih': 640, 'sheetH': 353.5}"
+  },
+  {
+   "name": "E-360x640 mid-race still zero outer scroll",
+   "ok": true,
+   "detail": "{'doc': 640, 'ih': 640}"
+  },
+  {
+   "name": "E-360x640 winner modal fits and no page scroll",
+   "ok": true,
+   "detail": "{'doc': 640, 'ih': 640, 'card': {'x': 45.52000427246094, 'y': 169.3249969482422, 'width': 268.9599609375, 'height': 321.02996826171875, 'top': 169.3249969482422, 'right': 314.47996520996094, 'bottom': 490.35496520996094, 'left': 45.52000427246094}}"
+  },
+  {
+   "name": "E-360x640 mobile errs zero",
+   "ok": true,
+   "detail": "{'console': [], 'page': [], 'failed': [], 'external': [], 'requests': 3}"
+  },
+  {
+   "name": "E-412x915 zero outer scroll",
+   "ok": true,
+   "detail": "{'doc': 915, 'body': 915, 'ih': 915, 'iw': 412, 'appH': 915, 'appScroll': 915, 'dock': 102, 'top': 46}"
+  },
+  {
+   "name": "E-412x915 setup sheet fits within viewport (no page scroll)",
+   "ok": true,
+   "detail": "{'doc': 915, 'ih': 915, 'sheetH': 355.5}"
+  },
+  {
+   "name": "E-412x915 mid-race still zero outer scroll",
+   "ok": true,
+   "detail": "{'doc': 915, 'ih': 915}"
+  },
+  {
+   "name": "E-412x915 winner modal fits and no page scroll",
+   "ok": true,
+   "detail": "{'doc': 915, 'ih': 915, 'card': {'x': 53.73768615722656, 'y': 294.72027587890625, 'width': 304.524658203125, 'height': 340.63250732421875, 'top': 294.72027587890625, 'right': 358.26234436035156, 'bottom': 635.352783203125, 'left': 53.73768615722656}}"
+  },
+  {
+   "name": "E-412x915 mobile errs zero",
+   "ok": true,
+   "detail": "{'console': [], 'page': [], 'failed': [], 'external': [], 'requests': 3}"
+  },
+  {
+   "name": "F1 mobile slalom runs (state racing, zero outer scroll)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "F2 mobile slalom errs zero",
+   "ok": true,
+   "detail": "{'console': [], 'page': [], 'failed': [], 'external': [], 'requests': 3}"
+  }
+ ],
+ "errors": [],
+ "shots": [
+  "/workspace/downloads/planet-drop-funnel-9.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/desktop-funnel-midrace.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/desktop-winner-modal.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/desktop-setup-sheet.png",
+  "/workspace/downloads/planet-drop-15-marbles.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/desktop-15-winner.png",
+  "/workspace/downloads/planet-drop-pinball.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/desktop-slalom-midrace.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/desktop-topn-modal.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/desktop-follow-cam.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/desktop-orbit-cam.png",
+  "/workspace/downloads/planet-drop-mobile-384x832.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/mobile-384x832-setup-sheet.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/mobile-384x832-racing.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/mobile-384x832-winner.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/mobile-360x640-idle.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/mobile-360x640-racing.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/mobile-412x915-idle.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/mobile-412x915-racing.png",
+  "/workspace/work/planet-drop/scripts/../verify-out/mobile-360x640-slalom.png"
+ ],
+ "notes": [
+  {
+   "desktop_requests": 3
+  }
+ ],
+ "summary": {
+  "total": 73,
+  "passed": 73,
+  "failed": 0
+ }
+}
