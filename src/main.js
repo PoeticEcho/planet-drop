@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { Race } from './core/race.js';
 import { buildCourse, COURSE_META } from './courses/index.js';
 import { parseParticipants, presetText, MAX_PARTICIPANTS, MIN_PARTICIPANTS } from './core/participants.js';
-import { marbleSpec, createMarbleObject, renderPortrait, initMarbleAssets } from './render/marbles.js';
+import { marbleSpec, createMarbleObject, renderPortrait, initMarbleAssets, MARBLE_R } from './render/marbles.js';
 import { buildCourseView } from './render/course-view.js';
 import { createStage } from './render/scene.js';
 import { Particles } from './render/effects.js';
@@ -106,13 +106,19 @@ function loadRace(opts = {}) {
     scene.add(obj.badge);
     app.marbles.push({ obj, spec, fade: 1 });
   }
-  const badgeScale = list.length > 60 ? 0.3 : list.length > 30 ? 0.36 : 0.42;
-  for (const m of app.marbles) m.obj.badge.scale.set(badgeScale, badgeScale, 1);
+  // v3: the courses are ~2× longer, so the whole-course camera sits farther back. Scale the number
+  // badge and glow halo with the fit distance so every marble still reads clearly in the 전체 view.
+  rig.setCourse(app.course);
+  const fitK = Math.max(1, Math.min(2.0, rig.fitDist / 34));
+  const badgeScale = (list.length > 60 ? 0.3 : list.length > 30 ? 0.36 : 0.42) * Math.min(1.8, fitK);
+  for (const m of app.marbles) {
+    m.obj.badge.scale.set(badgeScale, badgeScale, 1);
+    m.obj.halo.scale.setScalar(MARBLE_R * 3.6 * Math.min(1.4, fitK));
+  }
 
   app.state = 'idle';
   app.speed = 2;                 // v2: 2× is the default race speed (toggle → 4×)
   updateSpeedButton();
-  rig.setCourse(app.course);
   rig.snap();
   syncMarbles(0, true);
   rig.update(0.016);
@@ -466,7 +472,8 @@ function onResize() {
 // ---------------------------------------------------------------- render loop
 let lastT = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, Math.max(0.001, (now - lastT) / 1000));
+  // frame dt cap 0.1 s (physics uses fixed 1/120 sub-steps, so slow devices still keep true 2×/4× pacing)
+  const dt = Math.min(0.1, Math.max(0.001, (now - lastT) / 1000));
   lastT = now;
   app.t += dt;
 

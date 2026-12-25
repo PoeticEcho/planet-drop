@@ -1,6 +1,8 @@
-// Headless physics harness (Node, no rendering) for 행성 룰렛 v2.
+// Headless physics harness (Node, no rendering) for 행성 룰렛 v3.
 // Runs every course across several participant counts and MULTIPLE layoutSeeds, and checks:
 //   - full finishes with 0 timeouts, minimal/0 out-of-bounds rescues
+//   - v3 pacing: every 9-ball run's LAST finisher lands in 110–135 s of simulated (1×) time
+//     (= 55–68 s of real time at the default 2× speed, 28–34 s at 4×)
 //   - strict ball fairness (identical shape / mass / material / damping for every marble)
 //   - gravity-field safety (a ball parked inside an attract / repel field is never trapped)
 //   - wormhole trigger + cooldown (no immediate re-teleport loop)
@@ -187,7 +189,10 @@ for (const cid of courses) {
       const s = race.stats;
       const timeout = !!(race.result && race.result.timeout);
       const oobLimit = n >= 100 ? 3 : n >= 30 ? 1 : 0;  // 9–15 balls: 0, 30 balls: ≤1, 100 balls: ≤3 (auto-rescued)
-      const ok = race.state === 'done' && order.length === n && !timeout && s.oob <= oobLimit && s.maxWormPerBall <= 3;
+      // v3 pacing band: 9-planet run must finish (last finisher) in 110–135 s of sim time
+      const paceOk = n !== 9 || (times[times.length - 1] >= 110 && times[times.length - 1] <= 135);
+      const ok = race.state === 'done' && order.length === n && !timeout && s.oob <= oobLimit && s.maxWormPerBall <= 3 && paceOk;
+      if (!paceOk) console.log(`   FAIL [${cid}] L=${ls} 9-ball last finisher ${times[times.length - 1]}s outside v3 band 110–135s (2× real ${(times[times.length - 1] / 2).toFixed(1)}s)`);
       if (!ok) failed++;
       results.push({ cid, ls, n, ok, time: +race.time.toFixed(1), fin: order.length, oob: s.oob, stuck: s.stuck, tele: s.teleports, fields: s.fieldTouches, maxDwell: +s.maxFieldDwell.toFixed(2), maxWorm: s.maxWormPerBall, first: times[0], last: times[times.length - 1], fp, kinds: { g: kinds.gravityField, w: kinds.wormhole, b: kinds.bladeSpinner, s: kinds.sweeper, d: kinds.bumperDisc } });
       console.log(
@@ -196,6 +201,7 @@ for (const cid of courses) {
         `tele=${s.teleports} wormMax=${s.maxWormPerBall} fieldHits=${s.fieldTouches} dwellMax=${s.maxFieldDwell.toFixed(1)} ` +
         `maxV=${s.maxSpeed.toFixed(1)} wall=${ms}ms first=${times[0] ?? '-'} last=${times[times.length - 1] ?? '-'} fp=${fp}`
       );
+      if (n === 9) console.log(`      → v3 pace: sim ${times[times.length - 1]}s · 2× real ${(times[times.length - 1] / 2).toFixed(1)}s · 4× real ${(times[times.length - 1] / 4).toFixed(1)}s`);
       if (verbose) {
         console.log('   order:', order.map((b) => `${b.num}:${b.name}@${b.finishTime.toFixed(1)}`).join(' '));
       }

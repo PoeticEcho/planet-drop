@@ -1,10 +1,13 @@
 // Course 3 — 궤도 슬라롬 (Orbit Slalom)
-// A long descending zigzag of banked rails (12 stages) with rotating reversal gates,
-// split-path islands, deflector pegs and boost strips, ending in a swirling warp vortex
-// that spirals down into the finish portal.
+// A long descending zigzag of banked rails with rotating reversal gates, split-path islands,
+// deflector pegs and boost strips, dropping into a mid-course **vortex checkpoint** (a second
+// swirling funnel that feeds the lower half) and ending in the final warp vortex + portal.
 // v2: layoutSeed re-modulates the zigzag mirror, stage obstacles (gate / island jitter, spin
 // direction & speed), boost strip positions, plus tri-blade windmills, oscillating sweeper
-// blocks, bumper discs, ramp-plane gravity fields (attract / repel) and two wormhole pairs.
+// blocks, bumper discs, ramp-plane gravity fields (attract / repel) and wormhole pairs.
+// v3: the course is doubled — 28 stages in two 14-stage halves joined by the mid vortex basin
+// (wide swirling checkpoint) — so a full run takes ~2× the v2 time (~110–135 s sim ≈ 55–68 s at 2×).
+// Gimmicks are spread over both halves; each wormhole only hops 2–3 stages ahead.
 import { qFromBasis, qAxisAngle, qMul, clamp, smoothstep } from '../core/qmath.js';
 import { slotOrder } from '../core/slotperm.js';
 import {
@@ -12,11 +15,107 @@ import {
   bladeSpinnerSolid, sweeperSolid, bumperDiscSolid,
 } from './gimmicks.js';
 
+// A swirling funnel basin (surface + rails + orbiting arms) centred at `cx`.
+function addVortex(solids, lrng, {
+  cx = 0, rimR, rimY, throatR, throatY, exp = 0.5, nseg = 24,
+  edges = [0.0, 0.12, 0.34, 0.64, 1.0],
+  armR0 = 1.05, armR1 = 2.35, armH = 0.42, armSpin = 0.8, armKick = 0.32,
+  armColors = ['#c4b5fd', '#ff9de2'], innerRingR = 0, innerRingColor = '#a78bfa',
+  rimColor = '#ff7ad9', throatColor = '#ff7ad9', glowColor = '#ff7ad9',
+}) {
+  const DR = rimR - throatR, DY = rimY - throatY;
+  const yOf = (r) => throatY + DY * Math.pow(clamp((r - throatR) / DR, 0, 1), exp);
+  const slope = (r) => {
+    const u = clamp((r - throatR) / DR, 0.03, 1);
+    return (DY * exp * Math.pow(u, exp - 1)) / DR;
+  };
+  for (let b = 0; b < edges.length - 1; b++) {
+    const r0 = throatR + DR * edges[b];
+    const r1 = throatR + DR * edges[b + 1];
+    const y0 = yOf(r0), y1 = yOf(r1);
+    const chord = Math.hypot(r1 - r0, y1 - y0);
+    const ur = (r1 - r0) / chord, uy = (y1 - y0) / chord;
+    const nr = -uy, ny = ur;
+    const rm = (r0 + r1) / 2;
+    const Wf = ((2 * Math.PI * rm) / nseg) * 1.14;
+    for (let i = 0; i < nseg; i++) {
+      const th = ((i + 0.5) * 2 * Math.PI) / nseg;
+      const c = Math.cos(th), s = Math.sin(th);
+      const Uu = [ur * c, uy, ur * s];
+      const Nv = [nr * c, ny, nr * s];
+      const T = [-s, 0, c];
+      const midY = (y0 + y1) / 2;
+      solids.push({
+        t: 'box',
+        half: [chord / 2 + 0.04, 0.15, Wf / 2],
+        pos: [cx + rm * c + Nv[0] * -0.15, midY + Nv[1] * -0.15, rm * s + Nv[2] * -0.15],
+        quat: qFromBasis(Uu, Nv, T),
+        style: { kind: 'hidden' },
+        phys: { mat: 'surface' },
+      });
+    }
+  }
+  solids.push({
+    t: 'shell', collide: false, pos: [cx, 0, 0],
+    style: { kind: 'funnelShell', rimR, throatR, rimY, throatY, exp },
+  });
+  if (innerRingR) solids.push({ t: 'torus', collide: false, pos: [cx, rimY + 0.04, 0], style: { kind: 'rimRing', radius: innerRingR, tube: 0.055, color: innerRingColor } });
+  solids.push({ t: 'torus', collide: false, pos: [cx, rimY + 0.02, 0], style: { kind: 'rimRing', radius: rimR + 0.03, tube: 0.07, color: rimColor } });
+  solids.push({ t: 'torus', collide: false, pos: [cx, throatY + 0.03, 0], style: { kind: 'throatRing', radius: throatR + 0.04, tube: 0.07, color: throatColor } });
+  solids.push({ t: 'disc', collide: false, pos: [cx, throatY - 0.05, 0], style: { kind: 'throatGlow', radius: throatR * 0.96, color: glowColor } });
+  // orbiting vortex arms (reversal spinners following the well profile)
+  for (let ai = 0; ai < armColors.length; ai++) {
+    const r0 = armR0, r1 = armR1, h = armH;
+    const y0 = yOf(r0), y1 = yOf(r1);
+    const len = Math.hypot(r1 - r0, y1 - y0);
+    const ur = (r1 - r0) / len, uy = (y1 - y0) / len;
+    const nr = -uy, ny = ur;
+    const rm = (r0 + r1) / 2, ym = (y0 + y1) / 2;
+    const ph = (ai * 2 * Math.PI) / armColors.length;
+    const cph = Math.cos(ph), sph = Math.sin(ph);
+    const lp = [rm + nr * h, ym + ny * h, 0];
+    const baseQ = qFromBasis([ur, uy, 0], [nr, ny, 0], [0, 0, 1]);
+    solids.push({
+      t: 'box', half: [len / 2, 0.13, 0.17],
+      pos: [cx, 0, 0],
+      shapePos: [lp[0] * cph + lp[2] * sph, lp[1], -lp[0] * sph + lp[2] * cph],
+      shapeQuat: ph ? qMul(qAxisAngle(0, 1, 0, ph), baseQ) : baseQ,
+      motion: { type: 'spin', axis: [0, 1, 0], speed: armSpin },
+      style: { kind: 'spinner', color: armColors[ai % armColors.length], length: len },
+      phys: { mat: 'spinner', kick: armKick, tag: 'spinner' },
+    });
+  }
+  return { cx, rimR, rimY, throatR, throatY, exp, DR, DY, yOf, slope };
+}
+
+function vortexSwirl(V, p, v, h, race, grav, accel = 8, drag = 0.5, agit = 1.4) {
+  const dx = p.x - V.cx, dz = p.z;
+  const r = Math.hypot(dx, dz);
+  if (r < 0.05 || r > V.rimR + 0.35) return false;
+  const centerFade = smoothstep(V.throatR + 0.05, V.throatR + 0.75, r);
+  const rimFade = 1 - smoothstep(V.rimR - 0.55, V.rimR, r) * 0.6;
+  const tx = -dz / r, tz = dx / r;
+  const vt = v.x * tx + v.z * tz;
+  const k = V.slope(r);
+  const inv = 1 / Math.sqrt(1 + k * k);
+  const vOrb = Math.sqrt(grav * r * k * inv * inv);
+  if (vt < 0.86 * vOrb) {
+    const a = accel * centerFade * rimFade * h;
+    v.x += tx * a; v.z += tz * a;
+  }
+  const d = 1 - drag * centerFade * h;
+  v.x -= tx * vt * (1 - d);
+  v.z -= tz * vt * (1 - d);
+  const rng = race.rng || Math.random;
+  v.x += (rng() - 0.5) * agit * h; v.z += (rng() - 0.5) * agit * h;
+  return true;
+}
+
 export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
   const lrng = layoutRng('slalom', layoutSeed);
   const Z_HALF = 1.55;          // playable half width (z)
   const X_WALL = 3.9;           // inner face of the x walls
-  const N_RAMPS = 14;
+  const N_RAMPS = 28;           // v3: 14 upper + 14 lower stages
   const RX = 6.0;               // horizontal run of one ramp
   const D = 0.62;               // vertical drop of one ramp
   const PITCH = 1.3;            // vertical distance between successive ramp tops
@@ -35,27 +134,51 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
   const rampInfo = [];
   const extras = Array.from({ length: N_RAMPS }, () => []); // spawn-blocking extras per ramp
 
-  // pre-choose which ramps carry the v2 gimmicks
-  const gateRamps = [0, 3, 4, 7, 8, 11, 12];
-  const islandRamps = [1, 2, 5, 6, 9, 10, 13];
-  const bladeK = pick(lrng, [0, 4, 8, 12]);
-  const bladeK2 = lrng() < 0.4 ? pick(lrng, [3, 7, 11].filter((k) => k !== bladeK)) : -1;
-  const sweepCand = gateRamps.filter((k) => k !== bladeK && k !== bladeK2);
+  // ---------------------------------------------------------------- v3 mid-vortex checkpoint
+  // Upper half = ramps 0..MID_K, then a vertical break GAP_MID hosting the mid vortex basin,
+  // then ramps MID_K+1..N_RAMPS-1. The basin centre is offset toward the drop side so the ball
+  // landing from ramp MID_K swings around the funnel before falling through the throat onto ramp LAND_K.
+  const MID_K = 13;
+  const LAND_K = MID_K + 1;
+  const GAP_MID = 3.35;
+  const yHiOf = (k) => Y_TOP - k * PITCH - (k > MID_K ? GAP_MID : 0);
+  const MID_CX = -1.0 * startDir;
+  const MID_RIM_R = 3.5, MID_THROAT_R = 1.15;
+  const MID_RIM_Y = yHiOf(MID_K) - D - 0.43;
+  const MID_THROAT_Y = MID_RIM_Y - 2.5;
+
+  // pre-choose which ramps carry the v2/v3 gimmicks (spread over BOTH halves)
+  const gateRamps = [];
+  const islandRamps = [];
+  for (let k = 0; k < N_RAMPS; k++) {
+    if (k === LAND_K) continue;
+    if (k % 4 === 0 || k % 4 === 3) gateRamps.push(k); else islandRamps.push(k);
+  }
+  const bladeCandA = [0, 4, 8, 12, 16, 20, 24].filter((k) => k !== LAND_K);
+  const bladeK = pick(lrng, bladeCandA);
+  const bladeL = pick(lrng, bladeCandA.filter((k) => k !== bladeK));
+  const bladeCandB = [3, 7, 15, 19, 23, 27].filter((k) => k !== LAND_K && k !== bladeK && k !== bladeL);
+  const bladeK2 = lrng() < 0.55 ? pick(lrng, bladeCandB) : -1;
+  const sweepCand = gateRamps.filter((k) => k !== bladeK && k !== bladeK2 && k !== bladeL);
   const sweepK1 = pick(lrng, sweepCand);
   const sweepK2 = pick(lrng, sweepCand.filter((k) => k !== sweepK1));
-  const sweepSet = new Set([sweepK1, sweepK2]);
-  const e1 = pick(lrng, [1, 2, 5, 6]);
-  const e2 = pick(lrng, [9, 10]);
+  const sweepK3 = pick(lrng, sweepCand.filter((k) => k !== sweepK1 && k !== sweepK2));
+  const sweepSet = new Set([sweepK1, sweepK2, sweepK3]);
+  const e1 = pick(lrng, [2, 3, 6, 7]);
+  const e2 = pick(lrng, [17, 18, 21, 22]);
   const x1 = e1 + 2 + (lrng() < 0.5 ? 0 : 1);
   const x2 = e2 + 2 + (lrng() < 0.5 ? 0 : 1);
-  const fieldRamps = [pick(lrng, [0, 3, 4, 7].filter((k) => k !== bladeK)), pick(lrng, [8, 11, 12].filter((k) => k !== bladeK2 && k !== bladeK))];
-  const discCand = [1, 2, 5, 6, 9, 10, 13].filter((k) => k !== e1 && k !== e2 && k !== x1 && k !== x2);
-  const discK = pick(lrng, discCand);
+  const fieldCandA = [0, 3, 4, 7, 8, 11].filter((k) => k !== bladeK && k !== bladeK2 && k !== bladeL);
+  const fieldCandB = [16, 19, 20, 23, 24].filter((k) => k !== bladeK && k !== bladeK2 && k !== bladeL);
+  const fieldRamps = [pick(lrng, fieldCandA), pick(lrng, fieldCandB)];
+  const discCandA = [1, 2, 5, 6, 9, 10].filter((k) => k !== e1 && k !== x1);
+  const discCandB = [17, 18, 21, 22, 25, 26].filter((k) => k !== e2 && k !== x2 && k !== LAND_K);
+  const discKs = [pick(lrng, discCandA), pick(lrng, discCandB)];
 
   for (let k = 0; k < N_RAMPS; k++) {
     const dir = (k % 2 === 0 ? 1 : -1) * startDir;
     const xHi = -dir * X_WALL;
-    const yHi = Y_TOP - k * PITCH;
+    const yHi = yHiOf(k);
     const xLo = xHi + dir * RX;
     const yLo = yHi - D;
     const theta = dir > 0 ? -ALPHA : ALPHA;
@@ -98,9 +221,23 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
     }
     // stage obstacles: rotating reversal gate / split island (+ pegs on some stages)
     const mod = k % 4;
-    if (mod === 0 || mod === 3) {
+    if (k === LAND_K) {
+      // landing ramp just below the mid vortex: keep d≈2.9 clear, paddle sits low on the ramp
       R.kind = 'gate';
-      if (k === bladeK || k === bladeK2) {
+      const dm = 4.32 + jit(lrng, 0.07);
+      const c = P(dm, 0, 0.42);
+      const spin = sign(lrng) * (1.7 + lrng() * 0.7);
+      solids.push({
+        t: 'box', half: [0.66, 0.26, 0.13],
+        pos: c, quat,
+        motion: { type: 'spin', axis: [nv[0], nv[1], 0], speed: spin },
+        style: { kind: 'spinner', color: pick(lrng, ['#ff7ad9', '#ffd166', '#a78bfa']), length: 1.48 },
+        phys: { mat: 'spinner', kick: 0.85, tag: 'spinner' },
+      });
+      extras[k].push({ d: dm, r: 0.66 });
+    } else if (mod === 0 || mod === 3) {
+      R.kind = 'gate';
+      if (k === bladeK || k === bladeK2 || k === bladeL) {
         // tri-blade windmill spinner at the stage centre (arms in the world XY plane)
         const dm = 3.7 + jit(lrng, 0.2);
         const c = P(dm, 0, 0.42);
@@ -174,8 +311,8 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
       }));
       extras[k].push({ d, r: 0.32 });
     }
-    // ---- v2: glowing bumper disc on one island ramp (side of the lane)
-    if (k === discK) {
+    // ---- v2: glowing bumper disc on chosen island ramps (side of the lane)
+    if (discKs.includes(k)) {
       const d = 1.2 + lrng() * 0.3;
       const z = sign(lrng) * 0.62;
       const c = P(d, z, 0.2);
@@ -186,7 +323,31 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
     }
   }
 
-  // ---- v2: ramp-plane gravity fields (one attract, one repel)
+  // ---- v3 mid vortex checkpoint basin (wide swirling funnel between the two halves)
+  const MIDV = addVortex(solids, lrng, {
+    cx: MID_CX, rimR: MID_RIM_R, rimY: MID_RIM_Y, throatR: MID_THROAT_R, throatY: MID_THROAT_Y,
+    exp: 0.5, nseg: 24, edges: [0.0, 0.13, 0.36, 0.66, 1.0],
+    armR0: 1.0, armR1: 2.35, armH: 0.42, armSpin: sign(lrng) * (0.85 + lrng() * 0.25), armKick: 0.32,
+    armColors: ['#c4b5fd', '#ff9de2', '#5ee7ff'], innerRingR: 2.45, innerRingColor: '#5ee7ff',
+    rimColor: '#ffd166', throatColor: '#5ee7ff', glowColor: '#5ee7ff',
+  });
+  // a pair of glowing bumper discs on the basin slope (split / bounce break)
+  {
+    const thB = lrng() * Math.PI * 2;
+    for (const ph of [thB, thB + Math.PI * 0.92]) {
+      const rr = 2.35 + lrng() * 0.25;
+      const c = Math.cos(ph), s = Math.sin(ph);
+      const yy = MIDV.yOf(rr);
+      solids.push({
+        t: 'sphere', r: 0.3,
+        pos: [MID_CX + rr * c, yy + 0.34, rr * s],
+        style: { kind: 'bumper', r: 0.3, color: '#ffb347' },
+        phys: { mat: 'bumper', kick: 2.4, tag: 'bumper' },
+      });
+    }
+  }
+
+  // ---- v2: ramp-plane gravity fields (one attract, one repel — one per half)
   {
     const polA = lrng() < 0.5 ? 'attract' : 'repel';
     for (let fi = 0; fi < 2; fi++) {
@@ -203,7 +364,7 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
     }
   }
 
-  // ---- v2: wormhole pairs (two lower-tier exits)
+  // ---- v2: wormhole pairs (each hops only 2–3 stages ahead — one pair per half)
   {
     const defs = [
       { ek: e1, xk: x1, a: '#ff5fd2', b: '#5ee7ff' },
@@ -229,82 +390,18 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
     }
   }
 
-  // ---------------------------------------------------------------- warp vortex (final spiral drop)
-  const V_RIM_R = 4.3, V_RIM_Y = -11.4, V_THROAT_R = 0.62, V_THROAT_Y = -14.2;
-  const V_DR = V_RIM_R - V_THROAT_R, V_DY = V_RIM_Y - V_THROAT_Y, V_EXP = 0.5;
-  const vyOf = (r) => {
-    const u = clamp((r - V_THROAT_R) / V_DR, 0, 1);
-    return V_THROAT_Y + V_DY * Math.pow(u, V_EXP);
-  };
-  const vslope = (r) => {
-    const u = clamp((r - V_THROAT_R) / V_DR, 0.03, 1);
-    return (V_DY * V_EXP * Math.pow(u, V_EXP - 1)) / V_DR;
-  };
-  {
-    const NSEG = 24;
-    const U_EDGES = [0.0, 0.12, 0.34, 0.64, 1.0];
-    for (let b = 0; b < U_EDGES.length - 1; b++) {
-      const r0 = V_THROAT_R + V_DR * U_EDGES[b];
-      const r1 = V_THROAT_R + V_DR * U_EDGES[b + 1];
-      const y0 = vyOf(r0), y1 = vyOf(r1);
-      const chord = Math.hypot(r1 - r0, y1 - y0);
-      const ur = (r1 - r0) / chord, uy = (y1 - y0) / chord;
-      const nr = -uy, ny = ur;
-      const rm = (r0 + r1) / 2;
-      const Wf = ((2 * Math.PI * rm) / NSEG) * 1.14;
-      for (let i = 0; i < NSEG; i++) {
-        const th = ((i + 0.5) * 2 * Math.PI) / NSEG;
-        const c = Math.cos(th), s = Math.sin(th);
-        const Uu = [ur * c, uy, ur * s];
-        const Nv = [nr * c, ny, nr * s];
-        const T = [-s, 0, c];
-        const midY = (y0 + y1) / 2;
-        solids.push({
-          t: 'box',
-          half: [chord / 2 + 0.04, 0.15, Wf / 2],
-          pos: [rm * c + Nv[0] * -0.15, midY + Nv[1] * -0.15, rm * s + Nv[2] * -0.15],
-          quat: qFromBasis(Uu, Nv, T),
-          style: { kind: 'hidden' },
-          phys: { mat: 'surface' },
-        });
-      }
-    }
-    solids.push({
-      t: 'shell', collide: false,
-      style: { kind: 'funnelShell', rimR: V_RIM_R, throatR: V_THROAT_R, rimY: V_RIM_Y, throatY: V_THROAT_Y, exp: V_EXP },
-    });
-    solids.push({ t: 'torus', collide: false, pos: [0, V_RIM_Y + 0.04, 0], style: { kind: 'rimRing', radius: 2.95, tube: 0.055, color: '#a78bfa' } });
-    solids.push({ t: 'torus', collide: false, pos: [0, V_THROAT_Y + 0.03, 0], style: { kind: 'throatRing', radius: V_THROAT_R + 0.04, tube: 0.07, color: '#ff7ad9' } });
-    solids.push({ t: 'disc', collide: false, pos: [0, V_THROAT_Y - 0.05, 0], style: { kind: 'throatGlow', radius: V_THROAT_R * 0.96 } });
-    // two orbiting vortex arms (reversal spinners following the well profile; random direction)
-    const vSpin = sign(lrng) * (0.72 + lrng() * 0.2);
-    const vArms = [
-      { r0: 1.05, r1: 2.35, h: 0.42, speed: vSpin, color: '#c4b5fd', phase: 0 },
-      { r0: 1.05, r1: 2.35, h: 0.42, speed: vSpin, color: '#ff9de2', phase: Math.PI },
-    ];
-    for (let ai = 0; ai < vArms.length; ai++) {
-      const a = vArms[ai];
-      const y0 = vyOf(a.r0), y1 = vyOf(a.r1);
-      const len = Math.hypot(a.r1 - a.r0, y1 - y0);
-      const ur = (a.r1 - a.r0) / len, uy = (y1 - y0) / len;
-      const nr = -uy, ny = ur;
-      const rm = (a.r0 + a.r1) / 2, ym = (y0 + y1) / 2;
-      const ph = a.phase ?? 0;
-      const cph = Math.cos(ph), sph = Math.sin(ph);
-      const lp = [rm + nr * a.h, ym + ny * a.h, 0];
-      const baseQ = qFromBasis([ur, uy, 0], [nr, ny, 0], [0, 0, 1]);
-      solids.push({
-        t: 'box', half: [len / 2, 0.13, 0.17],
-        pos: [0, 0, 0],
-        shapePos: [lp[0] * cph + lp[2] * sph, lp[1], -lp[0] * sph + lp[2] * cph],
-        shapeQuat: ph ? qMul(qAxisAngle(0, 1, 0, ph), baseQ) : baseQ,
-        motion: { type: 'spin', axis: [0, 1, 0], speed: a.speed },
-        style: { kind: 'spinner', color: a.color, length: len },
-        phys: { mat: 'spinner', kick: 0.32, tag: 'spinner' },
-      });
-    }
-    solids.push({ t: 'portal', collide: false, pos: [0, V_THROAT_Y - 0.32, 0], style: { kind: 'portal', radius: 0.82, color: '#a78bfa' } });
-  }
+  // ---------------------------------------------------------------- final warp vortex (spiral drop)
+  const V_RIM_R = 4.3, V_THROAT_R = 0.62;
+  const V_RIM_Y = rampInfo[N_RAMPS - 1].yLo - 0.28;
+  const V_THROAT_Y = V_RIM_Y - 2.8;
+  const VV = addVortex(solids, lrng, {
+    cx: 0, rimR: V_RIM_R, rimY: V_RIM_Y, throatR: V_THROAT_R, throatY: V_THROAT_Y,
+    exp: 0.5, nseg: 24, edges: [0.0, 0.12, 0.34, 0.64, 1.0],
+    armR0: 1.05, armR1: 2.35, armH: 0.42, armSpin: sign(lrng) * (0.72 + lrng() * 0.2), armKick: 0.32,
+    armColors: ['#c4b5fd', '#ff9de2'], innerRingR: 2.95, innerRingColor: '#a78bfa',
+    rimColor: '#ff7ad9', throatColor: '#ff7ad9', glowColor: '#ff7ad9',
+  });
+  solids.push({ t: 'portal', collide: false, pos: [0, V_THROAT_Y - 0.32, 0], style: { kind: 'portal', radius: 0.82, color: '#a78bfa' } });
 
   // corridor walls (physics)
   const wallTop = 7.05, wallBot = V_THROAT_Y - 0.5;
@@ -348,11 +445,14 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
       if (dy < 1.1 && dy < bestD) { bestD = dy; best = k; }
     }
     if (best >= 0) return best;
-    return clamp(Math.floor((Y_TOP - p.y) / PITCH), 0, N_RAMPS - 1);
+    const gapShift = p.y < yHiOf(LAND_K) ? GAP_MID : 0;
+    return clamp(Math.floor((Y_TOP - p.y - gapShift) / PITCH), 0, N_RAMPS - 1);
   };
+  const inMidVortex = (p) => p.y <= MIDV.rimY + 0.04 && p.y > MIDV.throatY - 0.2 &&
+    Math.hypot(p.x - MIDV.cx, p.z) < MIDV.rimR + 0.35;
 
   // spawn slots: rows stay clear of the paddle (gate ramps), the island (island ramps), pegs
-  // and the per-match v2 gimmicks recorded in `extras`.
+  // and the per-match pieces recorded in `extras`.
   const ROWS_GATE = [0.42, 1.05, 1.68, 4.42, 5.02];
   const ROWS_GATEPEG = [0.42, 1.05, 1.68, 3.62, 4.2, 4.78];
   const ROWS_ISLAND = [0.42, 1.05, 4.62, 5.2];
@@ -378,27 +478,30 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
 
   const yTopRef = 6.75;
   const yFinRef = V_THROAT_Y - 0.35;
+  const centerY = (wallTop + wallBot) / 2;
+  const fitH = (wallTop - wallBot) + 1.4;
   const course = {
     id: 'slalom',
     name: '궤도 슬라롬',
     nameEn: 'Orbit Slalom',
     emoji: '🛸',
     gravity: GRAV,
-    maxTime: 125,
+    maxTime: 220,
     maxSpeed: 15,
     bounds: { min: [-4.4, V_THROAT_Y - 1.6, -2.0], max: [4.4, 7.4, 2.0] },
-    center: [0, -3.9, 0],
-    view: { fitW: 9.6, fitH: 23.4, center: [0, -3.9, 0] },
+    center: [0, centerY, 0],
+    view: { fitW: 9.6, fitH, center: [0, centerY, 0] },
     camera: {
       follow(p) {
         return { pos: [p.x * 0.85, p.y + 0.9, p.z + 11.2], target: [p.x * 0.85, p.y - 0.7, p.z] };
       },
-      orbit: { target: [0, -3.9, 0], azimuth: 0.5, elevation: 0.2 },
-      top: { pos: [0, -3.9, 26], target: [0, -3.9, 0] },
+      orbit: { target: [0, centerY, 0], azimuth: 0.5, elevation: 0.2 },
+      top: { pos: [0, centerY, 26], target: [0, centerY, 0] },
     },
     solids, rampInfo,
     gravityFields, wormholes,
     vortex: { rimR: V_RIM_R, rimY: V_RIM_Y, throatR: V_THROAT_R, throatY: V_THROAT_Y },
+    midVortex: { cx: MID_CX, rimR: MID_RIM_R, rimY: MID_RIM_Y, throatR: MID_THROAT_R, throatY: MID_THROAT_Y },
     slotCount,
     spawn(i, n, weight, rng, idle) {
       const slot = slotOrder(course, i, n, rng, idle) % slotCount;
@@ -428,24 +531,16 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
       const p = ball.body.position;
       const v = ball.body.velocity;
       const r = Math.hypot(p.x, p.z);
-      // warp vortex swirl
+      // top lid: cap upward launches on the first stages so no marble can hop over the open top
+      if (p.y > Y_TOP - 2.6 && v.y > 3.0) v.y = 3.0;
+      // final warp vortex swirl
       if (p.y < V_RIM_Y + 0.04 && p.y > V_THROAT_Y - 0.3 && r < V_RIM_R + 0.35 && r > 0.05) {
-        const centerFade = smoothstep(V_THROAT_R + 0.05, V_THROAT_R + 0.75, r);
-        const rimFade = 1 - smoothstep(V_RIM_R - 0.55, V_RIM_R, r) * 0.6;
-        const tx = -p.z / r, tz = p.x / r;
-        const vt = v.x * tx + v.z * tz;
-        const k = vslope(r);
-        const inv = 1 / Math.sqrt(1 + k * k);
-        const vOrb = Math.sqrt(GRAV * r * k * inv * inv);
-        if (vt < 0.86 * vOrb) {
-          const a = 8 * centerFade * rimFade * h;
-          v.x += tx * a; v.z += tz * a;
-        }
-        const drag = 1 - 0.5 * centerFade * h;
-        v.x -= tx * vt * (1 - drag);
-        v.z -= tz * vt * (1 - drag);
-        const rng = race.rng || Math.random;
-        v.x += (rng() - 0.5) * 1.4 * h; v.z += (rng() - 0.5) * 1.4 * h;
+        vortexSwirl(VV, p, v, h, race, GRAV, 8, 0.5, 1.4);
+        return;
+      }
+      // mid-course vortex checkpoint swirl
+      if (inMidVortex(p)) {
+        vortexSwirl(MIDV, p, v, h, race, GRAV, 8, 0.5, 1.4);
         return;
       }
       if (p.y < V_RIM_Y - 0.5) return;
@@ -476,6 +571,16 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
         if (attempt >= 3) { p.x *= 0.8; p.z *= 0.8; v.y -= 1.4; }
         return;
       }
+      if (p.y < MIDV.rimY + 0.02 && p.y > MIDV.throatY - 0.3 && Math.hypot(p.x - MIDV.cx, p.z) < MIDV.rimR + 0.3) {
+        const dx = p.x - MIDV.cx, dz = p.z;
+        const r = Math.hypot(dx, dz) || 1;
+        const tx = -dz / r, tz = dx / r;
+        v.x += tx * 1.1 - (dx / r) * (2.2 + attempt * 0.7);
+        v.z += tz * 1.1 - (dz / r) * (2.2 + attempt * 0.7);
+        v.y -= 1.2;
+        if (attempt >= 3) { p.x = MIDV.cx + dx * 0.55; p.z = dz * 0.55; v.y -= 1.4; }
+        return;
+      }
       const k = rampAt(p);
       const R = rampInfo[k];
       const push = 2.4 + attempt * 0.8;
@@ -502,8 +607,13 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
       } else if (p.y < V_RIM_Y - 0.02) {
         const th = Math.atan2(p.z, p.x);
         const rr = 2.2;
-        p.set(Math.cos(th) * rr, vyOf(rr) + 0.4, Math.sin(th) * rr);
+        p.set(Math.cos(th) * rr, VV.yOf(rr) + 0.4, Math.sin(th) * rr);
         v.set(-Math.sin(th) * 3.2, 0, Math.cos(th) * 3.2);
+      } else if (p.y < MIDV.rimY + 0.05 && p.y > MIDV.throatY - 0.25 && Math.hypot(p.x - MIDV.cx, p.z) < MIDV.rimR + 0.6) {
+        const th = Math.atan2(p.z, p.x - MIDV.cx);
+        const rr = 1.7;
+        p.set(MIDV.cx + Math.cos(th) * rr, MIDV.yOf(rr) + 0.4, Math.sin(th) * rr);
+        v.set(-Math.sin(th) * 3.0, 0, Math.cos(th) * 3.0);
       } else {
         const k = clamp(rampAt(p), 0, N_RAMPS - 1);
         const R = rampInfo[k];
@@ -517,7 +627,9 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
       return p.y < V_THROAT_Y - 0.35 && Math.hypot(p.x, p.z) < 1.9;
     },
     progress(p) {
-      return clamp((yTopRef - p.y) / (yTopRef - yFinRef), 0, 1);
+      const yMid = MIDV.throatY;
+      if (p.y >= yMid) return clamp(0.5 * (yTopRef - p.y) / (yTopRef - yMid), 0, 0.5);
+      return clamp(0.5 + 0.5 * (yMid - p.y) / (yMid - yFinRef), 0.5, 1);
     },
   };
   return course;

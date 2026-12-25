@@ -5,6 +5,9 @@
 // v2: layoutSeed re-modulates peg / asteroid / splitter jitter, spinner direction & speed,
 // boost pads, a tri/quad-blade windmill, an oscillating sweeper block, bumper discs,
 // two board-plane gravity fields (attract / repel) and two wormhole pairs into the chute tiers.
+// v3: doubled — four board zones (A Upper Bumper Field, B Spinner & Split Gates, C Asteroid
+// Corridor, D Outer Plinko Field, joined by four funnel necks) and a 12-tier switchback chute;
+// wormholes only hop from the last neck / board end into the first tiers (~110–135 s sim).
 import { qFromBasis, qAxisAngle, qMul, clamp, smoothstep } from '../core/qmath.js';
 import { slotOrder } from '../core/slotperm.js';
 import {
@@ -30,17 +33,22 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
   const HALF_U = 3.76;             // playable half width
   const V_BAY = 5.9;               // launch bay (spawn grid) ends here
   const A0 = 5.9, A1 = 10.4;       // Zone A — Upper Bumper Field
-  const N1 = { v0: 10.4, v1: 11.0, gap: 0.9 };
+  const N1 = { v0: 10.4, v1: 11.0, gap: 1.25 };
   const B0 = 11.0, B1 = 15.0;      // Zone B — Mid Spinner & Split Asteroid Gates
-  const N2 = { v0: 15.0, v1: 15.6, gap: 0.85 };
-  const V_END = 15.72;
+  const N2 = { v0: 15.0, v1: 15.6, gap: 1.2 };
+  const C0 = 15.6, C1 = 19.6;      // Zone C — Asteroid Corridor (v3)
+  const N3 = { v0: 19.6, v1: 20.2, gap: 1.2 };
+  const D0 = 20.2, D1 = 24.2;      // Zone D — Outer Plinko Field (v3)
+  const N4 = { v0: 24.2, v1: 24.8, gap: 1.2 };
+  const V_END = 24.92;
+  const MID_V = 15.4;              // v-centre the overview camera aims at
   const BOARD_LEN = V_END;
-  // Zone C — world-space switchback chute hanging under the board's tail
+  // Zone E — world-space switchback chute hanging under the board's tail (v3: 12 tiers)
   const ZC = V[2] * V_END;         // z centre of the chute
   const CH = 3.4;                  // chute half width (x)
   const ZW = 1.35;                 // chute half depth (z)
   const RAMP_TOP = V[1] * V_END - 0.95;
-  const PITCH = 1.45, DROP = 0.65, SPAN = 5.6, N_TIERS = 6;
+  const PITCH = 1.45, DROP = 0.65, SPAN = 5.6, N_TIERS = 12;
   const CHUTE_TOP = RAMP_TOP + 1.45;   // chute walls reach above the board tail so fast exits cannot fly over
 
   const solids = [];
@@ -60,12 +68,12 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
   });
   for (const s of [-1, 1]) {
     solids.push({
-      t: 'box', half: [0.24, BOARD_LEN / 2 + 0.1, 0.62], pos: W(s * 4.02, BOARD_LEN / 2, 0.46), quat: Qb,
+      t: 'box', half: [0.24, BOARD_LEN / 2 + 0.1, 0.95], pos: W(s * 4.02, BOARD_LEN / 2, 0.78), quat: Qb,
       style: { kind: 'rail', axis: 'v', side: s }, phys: { mat: 'rail' },
     });
     // taller side walls around the launch bay (keeps dense starting crowds on the board)
     solids.push({
-      t: 'box', half: [0.22, V_BAY / 2 + 0.2, 0.62], pos: W(s * 4.04, V_BAY / 2, 0.62), quat: Qb,
+      t: 'box', half: [0.22, V_BAY / 2 + 0.2, 0.95], pos: W(s * 4.04, V_BAY / 2, 0.88), quat: Qb,
       style: { kind: 'rail', axis: 'v', side: s }, phys: { mat: 'rail' },
     });
   }
@@ -78,13 +86,15 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
       const cu = (s * (HALF_U + gap)) / 2, cv = (v0 + v1) / 2;
       const phi = s < 0 ? Math.atan2(-dv, du) : Math.atan2(-dv, -du);
       solids.push({
-        t: 'box', half: [len / 2 + 0.05, 0.16, 0.62], pos: W(cu, cv, 0.42), quat: ql(phi),
+        t: 'box', half: [len / 2 + 0.05, 0.16, 0.85], pos: W(cu, cv, 0.62), quat: ql(phi),
         style: { kind: 'funnelWall', side: s }, phys: { mat: 'rail' },
       });
     }
   };
   addNeck(N1.v0, N1.v1, N1.gap);
   addNeck(N2.v0, N2.v1, N2.gap);
+  addNeck(N3.v0, N3.v1, N3.gap);
+  addNeck(N4.v0, N4.v1, N4.gap);
 
   // ------------------------------------------------------------------ blade windmill placement (Zone A)
   const bladeA = {
@@ -134,7 +144,7 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
   };
   addAsteroid(-3.0, 6.55 + jit(lrng, 0.2)); addAsteroid(3.0, 6.55 + jit(lrng, 0.2));
   addAsteroid(-3.0, 9.0 + jit(lrng, 0.2)); addAsteroid(3.0, 9.0 + jit(lrng, 0.2));
-  addAsteroid(-3.0, 11.75 + jit(lrng, 0.2)); addAsteroid(3.0, 11.75 + jit(lrng, 0.2));
+  // v3: no asteroid right after neck N1 (it formed a pinch pocket with the side spinner)
   addAsteroid(-3.0, 13.4 + jit(lrng, 0.2)); addAsteroid(3.0, 13.4 + jit(lrng, 0.2));
 
   // split gates (inverted-V deflectors) in Zone B — apex / spread vary per match
@@ -209,6 +219,69 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
     color: pick(lrng, ['#ff9de2', '#ffd166', '#8affc1']),
   }));
 
+  // ================================================================ v3: Zone C — Asteroid Corridor (15.6–19.6)
+  // mirrors Zone B: split gates, deflector pegs, central windmill, side spin/disc, rail asteroids
+  const bladeC = {
+    u: pick(lrng, [-1.4, 0, 1.4]), v: 18.55 + jit(lrng, 0.12),
+    arms: lrng() < 0.5 ? 3 : 4, half: lrng() < 0.5 ? 0.84 : 0.78,
+    speed: sign(lrng) * (1.5 + lrng() * 0.65),
+    color: pick(lrng, ['#ffd166', '#ff7ad9', '#5ee7ff']),
+  };
+  addSplitter(16.55 + jit(lrng, 0.08), 1.3, 1.3, '#7c5cff');
+  addSplitter(17.9, 1.35, 1.35, '#a78bfa');
+  for (const [u0, v0] of [[-1.6, 17.35], [1.6, 17.35], [-2.85, 18.3], [2.85, 18.3], [-1.3, 18.75], [1.3, 18.75]]) {
+    const u = clamp(u0 + jit(lrng, 0.13), -3.2, 3.2), v = v0 + jit(lrng, 0.09);
+    if (distUV(u, v, bladeC.u, bladeC.v) < bladeC.half + 0.32 + 0.26) continue;
+    addPeg(u, v, 0.3, 2.8);
+  }
+  addAsteroid(-3.0, 18.7 + jit(lrng, 0.15)); addAsteroid(3.0, 18.7 + jit(lrng, 0.15));
+  solids.push(bladeSpinnerSolid({
+    pos: W(bladeC.u, bladeC.v, 0.42), arms: bladeC.arms, halfLen: bladeC.half,
+    thick: 0.16, depth: 0.12, speed: bladeC.speed, frameQuat: Qb, color: bladeC.color,
+  }));
+  // two glowing bumper discs flank the zone exit (kept away from the neck entry lane)
+  for (const s of [-1, 1]) {
+    solids.push(bumperDiscSolid({ pos: W(s * (2.55 + jit(lrng, 0.05)), 19.1 + jit(lrng, 0.06), 0.36), quat: qCyl, r: 0.4, h: 0.44, color: pick(lrng, ['#ffd166', '#8affc1', '#ff7ad9']) }));
+  }
+
+  // ================================================================ v3: Zone D — Outer Plinko Field (20.2–24.2)
+  // mirrors Zone A: staggered plinko rows, windmill, deflector spinners, side bumper discs, sweeper exit
+  const bladeD = {
+    u: pick(lrng, [-1.45, 0, 1.45]), v: 22.82 + jit(lrng, 0.12),
+    arms: lrng() < 0.5 ? 3 : 4, half: lrng() < 0.5 ? 0.84 : 0.78,
+    speed: sign(lrng) * (1.6 + lrng() * 0.7),
+    color: pick(lrng, ['#ffd166', '#ff7ad9', '#5ee7ff']),
+  };
+  for (const [v0, us] of [[21.2, [-2.9, -1.45, 0, 1.45, 2.9]], [22.35, [-2.9, -1.45, 0, 1.45, 2.9]], [23.5, [-2.9, -1.45, 0, 1.45, 2.9]]]) {
+    const v = v0 + jit(lrng, 0.07);
+    for (const u0 of us) {
+      const u = clamp(u0 + jit(lrng, 0.12), -(HALF_U - 0.55), HALF_U - 0.55);
+      if (distUV(u, v, bladeD.u, bladeD.v) < bladeD.half + 0.32 + 0.26) continue;
+      addPeg(u, v);
+    }
+  }
+  addAsteroid(-3.0, 23.15 + jit(lrng, 0.15)); addAsteroid(3.0, 23.15 + jit(lrng, 0.15));
+  solids.push(bladeSpinnerSolid({
+    pos: W(bladeD.u, bladeD.v, 0.42), arms: bladeD.arms, halfLen: bladeD.half,
+    thick: 0.16, depth: 0.12, speed: bladeD.speed, frameQuat: Qb, color: bladeD.color,
+  }));
+  for (const [u0, v0, half] of [[0, 21.78, 0.7], [0, 23.62, 0.8]]) {
+    if (distUV(u0, v0, bladeD.u, bladeD.v) < bladeD.half + half + 0.28) continue;
+    addSpinner(u0 + jit(lrng, 0.08), v0 + jit(lrng, 0.06), half, sign(lrng) * (1.6 + lrng() * 0.7), pick(lrng, ['#ffd166', '#ff7ad9', '#5ee7ff']));
+  }
+  for (const s of [-1, 1]) {
+    const u = s * (2.18 + jit(lrng, 0.05)), v = 22.82 + jit(lrng, 0.08);
+    if (distUV(u, v, bladeD.u, bladeD.v) < bladeD.half + 0.4 + 0.26) continue;
+    solids.push(bumperDiscSolid({ pos: W(u, v, 0.36), quat: qCyl, r: 0.4, h: 0.44, color: pick(lrng, ['#ffd166', '#8affc1', '#ff7ad9']) }));
+  }
+  // oscillating sweeper block across Zone D's entry lane (v ≈ 20.52, just past neck N3)
+  solids.push(sweeperSolid({
+    pos: W(0, 20.52 + jit(lrng, 0.03), 0.45), quat: Qb,
+    half: [0.5, 0.28, 0.34], axis: U, amp: 1.2 + lrng() * 0.25,
+    freq: 1.0 + lrng() * 0.45, phase: lrng() * Math.PI * 2,
+    color: pick(lrng, ['#ff9de2', '#ffd166', '#8affc1']),
+  }));
+
   // gravity boost pads (zone + glowing chevrons) — positions jitter per match
   const pads = [];
   const addPad = (u0, u1, v0, v1, accel, cap, color = '#5ee7ff') => {
@@ -228,6 +301,13 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
     addPad(0.45 + g - 0.65, 0.45 + g + 0.6, 11.05, 11.5, 6.5, 8.0, '#8affc1');
     const botC = jit(lrng, 0.35);
     addPad(-0.8 + botC, 0.8 + botC, 14.45, 14.85, 6.5, 8.0, '#8affc1');
+    // v3: Zone C pads (mirror Zone B) + Zone D entry / exit pads
+    addPad(-0.45 - g - 0.6, -0.45 - g + 0.65, 15.65, 16.1, 6.5, 8.0, '#8affc1');
+    addPad(0.45 + g - 0.65, 0.45 + g + 0.6, 15.65, 16.1, 6.5, 8.0, '#8affc1');
+    addPad(-0.8 + botC, 0.8 + botC, 19.05, 19.45, 6.5, 8.0, '#8affc1');
+    addPad(-1.1 + bayC, 1.1 + bayC, 20.35, 20.75, 6.5, 8.0, '#5ee7ff');
+    const botD = jit(lrng, 0.35);
+    addPad(-0.8 + botD, 0.8 + botD, 23.72, 24.1, 6.5, 8.0, '#8affc1');
   }
 
   // ------------------------------------------------------------------ Zone C — world-space switchback chute under the tail
@@ -305,7 +385,7 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
       radius: 1.7, polarity: polA, accel: 4.0, thickness: 0.8, phase: lrng() * 6.28,
     });
     addGravityField(gHost, {
-      pos: W(jit(lrng, 0.8), 12.3 + jit(lrng, 0.35), 0.3), quat: Qb, planeNormal: N,
+      pos: W(jit(lrng, 0.8), 17.65 + jit(lrng, 0.35), 0.3), quat: Qb, planeNormal: N,
       radius: 1.6, polarity: polB, accel: 3.8, thickness: 0.8, phase: lrng() * 6.28,
     });
   }
@@ -313,8 +393,8 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
   // ------------------------------------------------------------------ wormhole pairs (board → chute tiers)
   {
     const pairs = [
-      { u: sign(lrng) * 2.35, v: 10.12 + jit(lrng, 0.06), tier: 0, a: '#ff5fd2', b: '#5ee7ff' },
-      { u: sign(lrng) * 2.4, v: 14.45 + jit(lrng, 0.06), tier: 2, a: '#ffd166', b: '#a78bfa' },
+      { u: sign(lrng) * 2.35, v: 19.55 + jit(lrng, 0.05), tier: 0, a: '#ff5fd2', b: '#5ee7ff' },
+      { u: sign(lrng) * 2.4, v: 24.05 + jit(lrng, 0.05), tier: 1, a: '#ffd166', b: '#a78bfa' },
     ];
     for (let pi = 0; pi < pairs.length; pi++) {
       const pr = pairs[pi];
@@ -466,11 +546,11 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
     nameEn: 'Asteroid Pinball',
     emoji: '☄️',
     gravity: GRAV,
-    maxTime: 125,
+    maxTime: 220,
     maxSpeed: 14,
     bounds: { min: [-4.9, BOWL_THROAT_Y - 1.8, -3.6], max: [4.9, 4.0, BOWL_CZ + BOWL_R + 0.6] },
-    center: [0, V[1] * 12.45, V[2] * 12.45],
-    view: { fitW: 9.8, fitH: 25.2, center: [0, V[1] * 12.45, V[2] * 12.45], tilt: BETA },
+    center: [0, (0.4 + BOWL_THROAT_Y) / 2, V[2] * MID_V],
+    view: { fitW: 9.8, fitH: (0.9 - BOWL_THROAT_Y) + 0.8, center: [0, (0.4 + BOWL_THROAT_Y) / 2, V[2] * MID_V], tilt: BETA },
     camera: {
       follow(p) {
         const d = 8.6, up = -1.4, look = 1.5;
@@ -479,8 +559,8 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
           target: [p.x + V[0] * look, p.y + V[1] * look, p.z + V[2] * look],
         };
       },
-      orbit: { target: [0, V[1] * 12.45, V[2] * 12.45], azimuth: 0.32, elevation: 0.18 },
-      top: { pos: [0, -10, 26], target: [0, V[1] * 12.45, V[2] * 12.45] },
+      orbit: { target: [0, (0.4 + BOWL_THROAT_Y) / 2, V[2] * MID_V], azimuth: 0.32, elevation: 0.18 },
+      top: { pos: [0, -10, 26], target: [0, (0.4 + BOWL_THROAT_Y) / 2, V[2] * MID_V] },
     },
     solids, pads, pegs, spinners, tiers,
     gravityFields, wormholes,

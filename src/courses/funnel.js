@@ -6,6 +6,9 @@
 // v2: every match is re-modulated from layoutSeed — spinner directions/speeds, bumper and peg
 // jitter, mirrored zigzag chute, gravity fields (attract / repel), a wormhole pair, a tri-blade
 // windmill, an oscillating sweeper block and glowing bumper discs.
+// v3: the course is doubled — the chute is now 20 tiers in two 10-tier halves joined by a
+// mid-course vortex basin (checkpoint with swirl arms + bumper ring), with two wormhole pairs,
+// windmills, sweepers and bumper discs spread over both halves (~110–135 s sim ≈ 55–68 s at 2×).
 import { qFromBasis, qAxisAngle, qMul, clamp, smoothstep } from '../core/qmath.js';
 import { slotOrder } from '../core/slotperm.js';
 import {
@@ -231,14 +234,23 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     }
   }
 
-  // ================================================================ 3) 7-tier zigzag bounce chute
+  // ================================================================ 3) 18-tier zigzag bounce chute
+  // v3: two 9-tier halves separated by a mid-course vortex basin (checkpoint) that catches the
+  // balls from tier 8, swirls them around and drops them through its throat onto tier 9.
   const CX = -2.0;
   const WALL_Z = 1.35;
   const CHALF = 3.4;
   const RAMP_TOP = 1.0, PITCH = 1.45, DROP = 0.65, SPAN = 5.6;
-  const N_RAMPS = 8;
-  const lastYLo = RAMP_TOP - (N_RAMPS - 1) * PITCH - DROP;
-  const chuteTop = 1.6, chuteBot = -13.25;
+  const N_RAMPS = 20;
+  const MID_K = 9;            // last ramp of the upper half (0..9)
+  const GAP_MID = 3.2;        // vertical break holding the mid vortex basin
+  const yTopOf = (k) => RAMP_TOP - k * PITCH - (k > MID_K ? GAP_MID : 0);
+  const lastYLo = yTopOf(N_RAMPS - 1) - DROP;
+  const midRimY = yTopOf(MID_K) - DROP - 0.4;          // mid basin rim
+  const midThroatY = midRimY - 2.55;                   // mid basin throat
+  const finRimY = lastYLo - 0.4;                       // final bowl rim
+  const finThroatY = finRimY - 2.6;                    // final bowl throat
+  const chuteTop = 1.6, chuteBot = finThroatY - 0.45;
   const chMidY = (chuteTop + chuteBot) / 2;
   const chHalfY = (chuteTop - chuteBot) / 2;
   const solids = upper.solids;
@@ -261,7 +273,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
   };
   for (let k = 0; k < N_RAMPS; k++) {
     const dir = (k % 2 === 0 ? 1 : -1) * chuteMirror;
-    const hy = RAMP_TOP - k * PITCH;
+    const hy = yTopOf(k);
     const ly = hy - DROP;
     const cy = (hy + ly) / 2;
     const len = Math.hypot(SPAN, DROP);
@@ -316,18 +328,22 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     }
   }
 
-  // ---- v2 chute gimmicks: wormhole exit tier, tri-blade windmill, oscillating sweeper, bumper discs
+  // ---- v3 chute gimmicks: wormhole exits, tri-blade windmills, oscillating sweepers, bumper discs
+  // (spread over BOTH halves of the 18-tier chute)
   const gimmickHost = { solids: chuteSolids, gravityFields: [], wormholes: [] };
-  const kExit = pick(lrng, [2, 4]);
-  const kBlade = pick(lrng, [0, 2, 4, 6].filter((k) => k !== kExit));
-  const kSweep = pick(lrng, [1, 3, 5, 7].filter((k) => k !== kExit));
+  const kExit = pick(lrng, [1, 2]);
+  const kExit2 = pick(lrng, [11, 12, 13]);
+  const kBlade = pick(lrng, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18].filter((k) => k !== kExit && k !== kExit2));
+  const kBlade2 = pick(lrng, [0, 2, 4, 6, 8, 10, 12, 14, 16, 18].filter((k) => k !== kExit && k !== kExit2 && k !== kBlade));
+  const kSweep = pick(lrng, [1, 3, 5, 7, 9, 11, 13, 15, 17, 19].filter((k) => k !== kExit && k !== kExit2 && k !== kBlade && k !== kBlade2));
+  const kSweep2 = pick(lrng, [1, 3, 5, 7, 9, 11, 13, 15, 17, 19].filter((k) => k !== kExit && k !== kExit2 && k !== kBlade && k !== kBlade2 && k !== kSweep));
   const discRamps = [];
-  for (const k of [0, 2, 4, 6, 7]) if (k !== kExit && k !== kBlade && k !== kSweep) discRamps.push(k);
-  const discPick = shuffled(lrng, discRamps).slice(0, 2);
+  for (const k of [0, 2, 4, 6, 8, 11, 12, 14, 16, 18, 19]) if (k !== kExit && k !== kExit2 && k !== kBlade && k !== kBlade2 && k !== kSweep && k !== kSweep2) discRamps.push(k);
+  const discPick = [pick(lrng, discRamps.filter((k) => k <= MID_K)), pick(lrng, discRamps.filter((k) => k > MID_K))];
 
-  // (a) tri-blade windmill spinner
-  {
-    const R = rampInfo[kBlade];
+  // (a) tri-blade windmill spinners (one per half)
+  for (const kb of [kBlade, kBlade2]) {
+    const R = rampInfo[kb];
     const d = 1.95 + jit(lrng, 0.12);
     const p = rampPoint(R, d);
     chuteSolids.push(bladeSpinnerSolid({
@@ -337,9 +353,9 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       color: pick(lrng, ['#ffd166', '#ff7ad9', '#5ee7ff']),
     }));
   }
-  // (b) oscillating sweeper block sliding across the ramp lane
-  {
-    const R = rampInfo[kSweep];
+  // (b) oscillating sweeper blocks sliding across the ramp lane (one per half)
+  for (const ks of [kSweep, kSweep2]) {
+    const R = rampInfo[ks];
     const d = 4.15 + jit(lrng, 0.15);
     const p = rampPoint(R, d);
     chuteSolids.push(sweeperSolid({
@@ -349,7 +365,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       color: pick(lrng, ['#ff9de2', '#ffd166', '#8affc1']),
     }));
   }
-  // (c) glowing bumper discs on two ramps
+  // (c) glowing bumper discs on two ramps (one per half)
   for (const k of discPick) {
     const R = rampInfo[k];
     const d = 3.65 + jit(lrng, 0.25);
@@ -361,9 +377,22 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     }));
   }
 
-  // ================================================================ 4) final vortex bowl
+  // ================================================================ 4) mid vortex basin (checkpoint) + final vortex bowl
+  const midBowl = makeWell({
+    cx: CX, cz: 0, rimR: 3.8, rimY: midRimY, throatR: 1.1, throatY: midThroatY, exp: 0.5,
+    nseg: 28, edges: [0.0, 0.13, 0.36, 0.66, 1.0], gravity: GRAV,
+  });
+  chuteSolids.push({ t: 'torus', collide: false, pos: [CX, midBowl.rimY + 0.03, 0], style: { kind: 'rimRing', radius: midBowl.rimR + 0.02, tube: 0.06, color: '#5ee7ff' } });
+  chuteSolids.push({ t: 'torus', collide: false, pos: [CX, midBowl.throatY + 0.03, 0], style: { kind: 'throatRing', radius: midBowl.throatR + 0.04, tube: 0.08, color: '#ffd166' } });
+  chuteSolids.push({ t: 'disc', collide: false, pos: [CX, midBowl.throatY - 0.05, 0], style: { kind: 'throatGlow', radius: midBowl.throatR * 0.97 } });
+  addWellArms(midBowl, [
+    { r0: 1.15, r1: 2.55, h: 0.44, speed: sign(lrng) * (0.85 + lrng() * 0.25), color: '#5ee7ff', kick: 0.32, phase: 0 },
+    { r0: 1.15, r1: 2.55, h: 0.44, speed: sign(lrng) * (0.85 + lrng() * 0.25), color: '#ffd166', kick: 0.32, phase: Math.PI },
+  ]);
+  addWellBumpers(midBowl, [[2.75, 35], [2.72, 155], [2.78, 275]], 0.34, lrng);
+
   const bowl = makeWell({
-    cx: CX, cz: 0, rimR: 3.85, rimY: -10.2, throatR: 0.9, throatY: -12.8, exp: 0.5,
+    cx: CX, cz: 0, rimR: 3.85, rimY: finRimY, throatR: 0.9, throatY: finThroatY, exp: 0.5,
     nseg: 28, edges: [0.0, 0.13, 0.36, 0.66, 1.0], gravity: GRAV,
   });
   // decorative inner ring + arms
@@ -386,16 +415,17 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       pos: pA.pos, quat: qHoriz, planeNormal: [0, 1, 0], radius: 2.05,
       polarity: polarityA, accel: 4.0, thickness: 1.75, phase: lrng() * 6.28,
     });
+    // second field sits on the mid vortex basin slope (so both halves carry a field)
     const thB = lrng() * Math.PI * 2;
-    const rB = 1.85 + lrng() * 0.45;
-    const pB = saucer.pointAt(rB, thB, 0.9);
+    const rB = 2.0 + lrng() * 0.45;
+    const pB = midBowl.pointAt(rB, thB, 0.95);
     addGravityField(gimmickHost, {
-      pos: pB.pos, quat: qHoriz, planeNormal: [0, 1, 0], radius: 1.62,
-      polarity: polarityB, accel: 3.8, thickness: 1.45, phase: lrng() * 6.28,
+      pos: pB.pos, quat: qHoriz, planeNormal: [0, 1, 0], radius: 1.7,
+      polarity: polarityB, accel: 3.8, thickness: 1.55, phase: lrng() * 6.28,
     });
   }
 
-  // ================================================================ 6) wormhole pair (saucer → lower chute tier)
+  // ================================================================ 6) wormhole pairs (saucer → tier kExit, mid basin → tier kExit2)
   {
     const cardinals = [0, 90, 180, 270];
     const thW = (pick(lrng, cardinals) + jit(lrng, 12)) * Math.PI / 180;
@@ -411,10 +441,22 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       exitPos, exitQuat, exitR: 0.46, exitColor: '#5ee7ff',
       exitVel: [R.lx[0] * 2.6, R.lx[1] * 2.6, 0], cooldown: 1.4,
     });
+    const thW2 = lrng() * Math.PI * 2;
+    const entry2 = midBowl.pointAt(2.35, thW2, 0.55);
+    const entry2Quat = quatFacing(entry2.normal, entry2.tangent);
+    const R2 = rampInfo[kExit2];
+    const p2 = rampPoint(R2, 1.25);
+    const exit2Pos = [p2.x + R2.nv[0] * 0.62, p2.y + R2.nv[1] * 0.62, 0];
+    addWormhole(gimmickHost, 1, {
+      entryPos: entry2.pos, entryQuat: entry2Quat, entryR: 0.5, entryColor: '#ffd166',
+      exitPos: exit2Pos, exitQuat: quatFacing(R2.nv, R2.lx), exitR: 0.46, exitColor: '#a78bfa',
+      exitVel: [R2.lx[0] * 2.6, R2.lx[1] * 2.6, 0], cooldown: 1.4,
+    });
   }
 
   // merge all solids
   for (const s of saucer.solids) solids.push(s);
+  for (const s of midBowl.solids) solids.push(s);
   for (const s of chuteSolids) solids.push(s);
   for (const s of bowl.solids) solids.push(s);
 
@@ -471,7 +513,11 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
 
   const finY = bowl.throatY - 0.35;
   const topRef = 8.9;
-  const inChute = (p) => p.y < chuteTop && p.y > bowl.rimY + 0.1 && Math.abs(p.x - CX) < CHALF + 0.25 && Math.abs(p.z) < WALL_Z + 0.2;
+  const inMidBowl = (p) => {
+    const r = Math.hypot(p.x - CX, p.z);
+    return p.y <= midBowl.rimY + 0.05 && p.y > midBowl.throatY - 0.3 && r < midBowl.rimR + 0.3;
+  };
+  const inChute = (p) => p.y < chuteTop && p.y > bowl.rimY + 0.1 && !inMidBowl(p) && Math.abs(p.x - CX) < CHALF + 0.25 && Math.abs(p.z) < WALL_Z + 0.2;
   const inSaucer = (p) => {
     const r = Math.hypot(p.x - SCX, p.z);
     return p.y <= upper.throatY - 0.25 && p.y > saucer.throatY - 0.3 && r < saucer.rimR + 0.3;
@@ -480,7 +526,12 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     const r = Math.hypot(p.x - CX, p.z);
     return p.y <= bowl.rimY + 0.05 && p.y > bowl.throatY - 0.4 && r < bowl.rimR + 0.3;
   };
-  const rampAtY = (y) => clamp(Math.round((RAMP_TOP - y) / PITCH), 0, N_RAMPS - 1);
+  const rampAtY = (y) => {
+    const gap = y < midBowl.throatY ? GAP_MID : 0;
+    return clamp(Math.round((RAMP_TOP - y - gap) / PITCH), 0, N_RAMPS - 1);
+  };
+  const centerY = (9.9 + (bowl.throatY - 1.6)) / 2;
+  const fitH = 9.9 - (bowl.throatY - 1.6);
 
   const course = {
     id: 'funnel',
@@ -488,15 +539,15 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     nameEn: 'Galaxy Funnel',
     emoji: '🌀',
     gravity: GRAV,
-    maxTime: 125,
+    maxTime: 220,
     maxSpeed: 15,
     bounds: { min: [-5.6, bowl.throatY - 1.6, -5.2], max: [5.4, 9.9, 5.2] },
-    center: [0, -1.85, 0],
-    view: { fitW: 10.6, fitH: 24.0, center: [0, -1.85, 0], tilt: 0.5 },
+    center: [0, centerY, 0],
+    view: { fitW: 10.6, fitH: fitH + 0.4, center: [0, centerY, 0], tilt: 0.5 },
     camera: {
       follow: { offset: [0, 0.6, 8.6], look: [0, -1.1, 0] },
-      orbit: { target: [0, -1.85, 0], azimuth: 0.45, elevation: 0.28 },
-      top: { pos: [0, -1.85, 24], target: [0, -1.85, 0] },
+      orbit: { target: [0, centerY, 0], azimuth: 0.45, elevation: 0.28 },
+      top: { pos: [0, centerY, 24], target: [0, centerY, 0] },
     },
     solids,
     bumpers: upper,
@@ -537,6 +588,10 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       if (inSaucer(p)) {
         if (wellSwirl(saucer, ball, h, race, { accel: 8.5, drag: 0.45, agit: 1.6 })) return;
       }
+      // mid vortex basin swirl (checkpoint)
+      if (inMidBowl(p)) {
+        if (wellSwirl(midBowl, ball, h, race, { accel: 8, drag: 0.5, agit: 1.5 })) return;
+      }
       // vortex bowl swirl
       if (inBowl(p)) {
         if (wellSwirl(bowl, ball, h, race, { accel: 8, drag: 0.55, agit: 1.4 })) return;
@@ -576,6 +631,16 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
         if (attempt >= 3) { p.x = SCX + dx * 0.75; p.z = dz * 0.75; v.y -= 1.4; }
         return;
       }
+      if (inMidBowl(p)) {
+        const dx = p.x - CX, dz = p.z;
+        const r = Math.hypot(dx, dz) || 1;
+        const tx = -dz / r, tz = dx / r;
+        v.x += tx * 1.1 - (dx / r) * (2.4 + attempt * 0.7);
+        v.z += tz * 1.1 - (dz / r) * (2.4 + attempt * 0.7);
+        v.y -= 1.3;
+        if (attempt >= 3) { p.x = CX + dx * 0.6; p.z = dz * 0.6; v.y -= 1.4; }
+        return;
+      }
       if (inBowl(p)) {
         const dx = p.x - CX, dz = p.z;
         const r = Math.hypot(dx, dz) || 1;
@@ -611,6 +676,11 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
         const rr = 2.2;
         p.set(CX + Math.cos(th) * rr, bowl.yOf(rr) + 0.4, Math.sin(th) * rr);
         v.set(-Math.sin(th) * 3.0, 0, Math.cos(th) * 3.0);
+      } else if (inMidBowl(p) || (p.y <= midBowl.rimY + 0.1 && p.y > midBowl.throatY - 0.25)) {
+        const th = Math.atan2(p.z, p.x - CX);
+        const rr = 2.0;
+        p.set(CX + Math.cos(th) * rr, midBowl.yOf(rr) + 0.4, Math.sin(th) * rr);
+        v.set(-Math.sin(th) * 3.0, 0, Math.cos(th) * 3.0);
       } else if (inSaucer(p) || (p.y < upper.throatY && p.y > saucer.rimY)) {
         const dx = p.x - SCX, dz = p.z;
         const th = Math.atan2(dz, dx);
@@ -631,7 +701,9 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       return p.y < bowl.throatY - 0.35 && Math.hypot(p.x - CX, p.z) < 2.0;
     },
     progress(p) {
-      return clamp((topRef - p.y) / (topRef - finY), 0, 1);
+      const yMid = midBowl.throatY;
+      if (p.y >= yMid) return clamp(0.5 * (topRef - p.y) / (topRef - yMid), 0, 0.5);
+      return clamp(0.5 + 0.5 * (yMid - p.y) / (yMid - finY), 0.5, 1);
     },
   };
   return course;
