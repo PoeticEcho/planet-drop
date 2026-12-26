@@ -115,7 +115,8 @@ def finish_sim(pg):
     return pg.evaluate('''() => { const r = window.__planetDrop.race; let g = 0; while (r.state === 'racing' && g++ < 6000) r.advance(0.05, 1); return r.state; }''')
 
 def shot(pg, path):
-    pg.screenshot(path=path)
+    # generous timeout: software-GL frames take ~0.3 s on a busy headless box
+    pg.screenshot(path=path, timeout=45000)
     if os.path.exists(path):
         RESULTS['shots'].append(path)
 
@@ -205,7 +206,7 @@ def sec_desk_a(p):
     pg.wait_for_timeout(250)
     st_cd = pg.evaluate('window.__planetDrop.state')
     check('A14 Start button enters countdown', st_cd in ('countdown', 'racing'), st_cd)
-    pg.wait_for_function('window.__planetDrop.state === "racing"', timeout=8000)
+    pg.wait_for_function('window.__planetDrop.state === "racing"', timeout=8000, polling=200)
     check('A15 countdown finishes → racing (real loop)', pg.evaluate('window.__planetDrop.state') == 'racing')
     pg.wait_for_timeout(700)
     rows = board_rows(pg)
@@ -219,8 +220,12 @@ def sec_desk_a(p):
     mid = snap(pg)
     check('A18 funnel mid-race: balls inside course, none finished yet, no oob', mid['active'] > 0 and mid['stats']['oob'] == 0, mid['stats'])
     pause(pg, False)
-    pg.wait_for_function('window.__planetDrop.state === "done"', timeout=120000)
-    pg.wait_for_function('!document.getElementById("winnerBackdrop").hidden', timeout=8000)
+    pg.wait_for_function('window.__planetDrop.state === "done"', timeout=120000, polling=200)
+    try:
+        pg.wait_for_function('!document.getElementById("winnerBackdrop").hidden', timeout=8000, polling=200)
+    except Exception:
+        print('   [diag] modal wait failed:', pg.evaluate('({hidden: document.getElementById("winnerBackdrop").hidden, st: window.__planetDrop.state, paused: window.__planetDrop.app.paused, t: window.__planetDrop.race.time, timer: window.__planetDrop.app.modalTimer, wname: document.getElementById("wName").textContent})'), errs, flush=True)
+        raise
     done = snap(pg)
     win_name = pg.inner_text('#wName')
     check('A19 race completes in real time (first finisher recorded)', len(done['finished']) >= 1 and done['finished'][0]['rank'] == 1, done['finished'][:2])
@@ -230,7 +235,11 @@ def sec_desk_a(p):
     shot(pg, os.path.join(OUT, 'desktop-winner-modal.png'))
     layout_before = done['seed']['layout']
     pg.click('#btnAgain')
-    pg.wait_for_function('window.__planetDrop.state === "racing"', timeout=8000)
+    try:
+        pg.wait_for_function('window.__planetDrop.state === "racing"', timeout=8000, polling=200)
+    except Exception:
+        print('   [diag] btnAgain wait failed:', pg.evaluate('({st: window.__planetDrop.state, hidden: document.getElementById("winnerBackdrop").hidden, ct: !!window.__planetDrop.app.countdownTimer, t: window.__planetDrop.race ? window.__planetDrop.race.time : -1, paused: window.__planetDrop.app.paused})'), errs, flush=True)
+        raise
     after_again = match_state(pg)
     check('A22 다시 돌리기 restarts racing with a NEW layoutSeed + new spawn shuffle', after_again['layoutSeed'] != layout_before and after_again['spawnSeed'] != done['seed']['spawn'], (layout_before, after_again['layoutSeed']))
     check('A23 다시 돌리기 keeps default 2× speed', pg.evaluate('window.__planetDrop.app.speed') == 2 and pg.inner_text('#btnSpeed') == '2×')

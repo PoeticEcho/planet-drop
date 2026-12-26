@@ -88,6 +88,10 @@ export class Race {
     this.participants = participants.map((p) => ({ name: p.name, weight: p.weight ?? 1 }));
     this.maxSpeed = course.maxSpeed ?? 16;
     this.packCfg = course.pack === false ? null : { ...PACK_DEFAULT, ...(course.pack || {}) };
+    // optional per-course ball physics (identical for every marble → fairness untouched);
+    // courses without it keep the classic 0.01 / 0.25 damping.
+    const bp = course.ballPhysics || {};
+    this.ballPhysics = { linearDamping: bp.linearDamping ?? 0.01, angularDamping: bp.angularDamping ?? 0.25 };
     this._packClock = 0;
     this.stats = freshStats();
     this.result = null;
@@ -140,7 +144,8 @@ export class Race {
       }));
     // NOTE: friction must stay well below tan(slope) of the gentlest course (≈0.10), otherwise
     // cannon's friction equation can hold a ball statically on a slope instead of letting it roll.
-    cm(mats.ball, mats.surface, 0.06, 0.16);
+    const ct = course.contact || {};
+    cm(mats.ball, mats.surface, ct.surfaceFriction ?? 0.06, ct.surfaceRestitution ?? 0.16);
     cm(mats.ball, mats.rail, 0.04, 0.18);
     cm(mats.ball, mats.bumper, 0.04, 0.52);
     cm(mats.ball, mats.spinner, 0.08, 0.18);
@@ -212,8 +217,8 @@ export class Race {
         mass: 1,
         shape: sphere,
         material: mats.ball,
-        linearDamping: 0.01,
-        angularDamping: 0.25,
+        linearDamping: this.ballPhysics.linearDamping,
+        angularDamping: this.ballPhysics.angularDamping,
         allowSleep: false,
       });
       body.userData = { kind: 'ball', index: i };
@@ -477,9 +482,11 @@ export class Race {
 
   advance(dt, speed = 1) {
     if (this.state === 'racing') {
-      this.accum += Math.min(dt, 0.1) * speed;
+      // catch-up cap raised from 0.1 s: on slow software-GL devices (~3 fps) a 0.1 s clamp made a 2×
+      // race run at a quarter speed; physics still uses the fixed 1/120 sub-step so nothing changes
+      this.accum += Math.min(dt, 0.4) * speed;
       let steps = 0;
-      const maxSteps = 16 + Math.ceil(speed * 16);
+      const maxSteps = 16 + Math.ceil(speed * 48);
       while (this.accum >= FIXED_STEP && steps < maxSteps && this.state === 'racing') {
         this._step(FIXED_STEP);
         this.accum -= FIXED_STEP;

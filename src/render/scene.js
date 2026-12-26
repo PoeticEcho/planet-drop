@@ -90,6 +90,8 @@ export class CameraRig {
     this.mode = 'top';
     this.course = null;
     this.fitDist = 22;
+    this.baseFov = 42;        // viewport fov (42 landscape / 52 portrait); follow mode widens it with speed
+    this.followSpeed01 = 0;
     this.zoom = 1;
     this.userAz = 0; this.userEl = 0;
     this.baseAz = 0.4; this.baseEl = 0.22;
@@ -134,7 +136,8 @@ export class CameraRig {
     this.width = w; this.height = h;
     if (insets) this.insets = insets;
     this.camera.aspect = w / h;
-    this.camera.fov = w / h < 0.7 ? 52 : 42;
+    this.baseFov = w / h < 0.7 ? 52 : 42;
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.updateFit();
   }
@@ -156,9 +159,16 @@ export class CameraRig {
     this.drag = null;
   }
 
+  // active view description: a course may carry a portrait-specific framing (it then fits the camera
+  // to the rotated orientation instead of fitting a wide box into a narrow phone screen)
+  activeView() {
+    const v = this.course.view;
+    return (this.camera.aspect < 0.78 && v.portrait) ? { ...v, ...v.portrait } : v;
+  }
+
   updateFit() {
     if (!this.course) return;
-    const v = this.course.view;
+    const v = this.activeView();
     const vfov = (this.camera.fov * Math.PI) / 180;
     const aspect = this.camera.aspect;
     const usable = Math.max(0.35, (this.height - this.insets.top - this.insets.bottom) / this.height);
@@ -173,7 +183,8 @@ export class CameraRig {
     this.time += dt;
     if (!this.course) return;
     const cam = this.camera;
-    const center = new THREE.Vector3(...this.course.view.center);
+    const curView = this.activeView();
+    const center = new THREE.Vector3(...curView.center);
     const vfov = (cam.fov * Math.PI) / 180;
     const fullH = 2 * Math.tan(vfov / 2) * this.fitDist;
     const shiftY = (((this.insets.bottom - this.insets.top) / 2) / this.height) * fullH;
@@ -194,9 +205,16 @@ export class CameraRig {
       }
       cam.position.copy(this.followCur);
       cam.lookAt(this.followTargetCur);
+      // speed FOV: a small widening as the chased marble picks up speed (v5.1 downhill feel)
+      const sp = this.follow.speed01 || 0;
+      this.followSpeed01 += (sp - this.followSpeed01) * (1 - Math.exp(-3.5 * dt));
+      const tf = this.baseFov * (1 + 0.16 * this.followSpeed01);
+      if (Math.abs(cam.fov - tf) > 0.03) { cam.fov += (tf - cam.fov) * (1 - Math.exp(-4 * dt)); cam.updateProjectionMatrix(); }
       this.curPos.copy(this.followCur); this.curTarget.copy(this.followTargetCur);
       return;
     }
+    if (Math.abs(cam.fov - this.baseFov) > 0.03) { cam.fov += (this.baseFov - cam.fov) * (1 - Math.exp(-4 * dt)); cam.updateProjectionMatrix(); }
+    this.followSpeed01 = 0;
 
     const target = new THREE.Vector3();
     const pos = new THREE.Vector3();
@@ -208,11 +226,13 @@ export class CameraRig {
       const d = this.fitDist * this.zoom * 0.98;
       pos.set(target.x + Math.sin(az) * Math.cos(el) * d, target.y + Math.sin(el) * d, target.z + Math.cos(az) * Math.cos(el) * d);
     } else {
-      // 'top' — full-course framing view (very slight downward tilt for depth)
+      // 'top' — full-course framing view; with view.azimuth it is a 3/4 oblique (v5.1 track)
       target.copy(center); target.y += shiftY;
       const d = this.fitDist * this.zoom;
-      const tilt = this.course.view.tilt ?? 0.3;
-      pos.set(target.x, target.y + Math.sin(tilt) * d, target.z + Math.cos(tilt) * d);
+      const tilt = curView.tilt ?? 0.3;
+      const az = curView.azimuth ?? 0;
+      const ce = Math.cos(tilt);
+      pos.set(target.x + Math.sin(az) * ce * d, target.y + Math.sin(tilt) * d, target.z + Math.cos(az) * ce * d);
     }
     const k = this.followInit === false && this._snapNeeded ? 1 : 1 - Math.exp(-9 * dt);
     this.curPos.lerp(pos, k); this.curTarget.lerp(target, k);

@@ -601,9 +601,9 @@ export function buildCourseView(scene, course, world) {
       // deck (slightly emissive standard material so it reads in the dark space lighting)
       const deckGeo = mkStrip((w) => -(w - CURB_W), (w) => w - CURB_W, (c, i) => {
         const k = 0.2 + 0.14 * Math.sin(i * 0.35);
-        c.copy(deckCol).lerp(new THREE.Color('#0a1636'), 0.72 - k);
+        c.copy(deckCol).lerp(new THREE.Color('#0a1636'), 0.36 - 0.55 * k);
       });
-      const deckMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, metalness: 0.32, emissive: deckCol, emissiveIntensity: 0.22, side: THREE.DoubleSide });
+      const deckMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, metalness: 0.3, emissive: deckCol, emissiveIntensity: 0.32, side: THREE.DoubleSide });
       root.add(new THREE.Mesh(deckGeo, deckMat));
       // curb strips (alternating racing stripes on both edges)
       for (const sd of [1, -1]) {
@@ -612,13 +612,15 @@ export function buildCourseView(scene, course, world) {
         });
         root.add(new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })));
       }
-      // guardrails: translucent walls + bright neon top band
+      // guardrails: translucent walls + bright neon top band — vertical catch-fence walls anchored on
+      // the deck edges (matches the physics walls; on banked turns a bank-perpendicular wall would
+      // lean away from the track)
       for (const sd of [1, -1]) {
         const wallPos = new Float32Array(n * 2 * 3), widx = [];
         for (let i = 0; i < n; i++) {
-          const p = nd[i], w = p.w + 0.14;
+          const p = nd[i], w = p.w;
           const bx = p.x + p.L[0] * sd * w, by = p.y + p.L[1] * sd * w, bz = p.z + p.L[2] * sd * w;
-          wallPos.set([bx, by, bz, bx + p.N[0] * RAIL_VIS, by + p.N[1] * RAIL_VIS, bz + p.N[2] * RAIL_VIS], i * 6);
+          wallPos.set([bx, by, bz, bx, by + RAIL_VIS, bz], i * 6);
           if (i < n - 1) { const a = i * 2; widx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
         }
         const wg = new THREE.BufferGeometry();
@@ -628,15 +630,38 @@ export function buildCourseView(scene, course, world) {
         root.add(wall);
         const bandPos = new Float32Array(n * 2 * 3), bidx = [];
         for (let i = 0; i < n; i++) {
-          const p = nd[i], w = p.w + 0.14;
+          const p = nd[i], w = p.w;
           const bx = p.x + p.L[0] * sd * w, by = p.y + p.L[1] * sd * w, bz = p.z + p.L[2] * sd * w;
-          const h0 = RAIL_VIS - 0.14;
-          bandPos.set([bx + p.N[0] * h0, by + p.N[1] * h0, bz + p.N[2] * h0, bx + p.N[0] * RAIL_VIS, by + p.N[1] * RAIL_VIS, bz + p.N[2] * RAIL_VIS], i * 6);
+          const h0 = RAIL_VIS - 0.16;
+          bandPos.set([bx, by + h0, bz, bx, by + RAIL_VIS, bz], i * 6);
           if (i < n - 1) { const a = i * 2; bidx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
         }
         const bg = new THREE.BufferGeometry();
         bg.setAttribute('position', new THREE.BufferAttribute(bandPos, 3)); bg.setIndex(bidx); bg.computeVertexNormals();
         root.add(new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: rc, side: THREE.DoubleSide, toneMapped: false })));
+      }
+      // v5.1 scrolling speed chevrons on the deck (layer-coloured, additive) — the moving arrows make
+      // the downhill speed readable at a glance in every camera
+      if (rib.chevron) {
+        const SP = 3.4, CW = 0.055;
+        const cpos = new Float32Array(n * 2 * 3), uv = new Float32Array(n * 2 * 2), cidx = [];
+        for (let i = 0; i < n; i++) {
+          const p = nd[i], w = Math.max(0.2, p.w - CURB_W - 0.1);
+          const a = [p.x - p.L[0] * w + p.N[0] * CW, p.y - p.L[1] * w + p.N[1] * CW, p.z - p.L[2] * w + p.N[2] * CW];
+          const b = [p.x + p.L[0] * w + p.N[0] * CW, p.y + p.L[1] * w + p.N[1] * CW, p.z + p.L[2] * w + p.N[2] * CW];
+          cpos.set(a, i * 6); cpos.set(b, i * 6 + 3);
+          uv.set([0, p.s / SP, 1, p.s / SP], i * 4);
+          if (i < n - 1) { const k = i * 2; cidx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+        }
+        const cg = new THREE.BufferGeometry();
+        cg.setAttribute('position', new THREE.BufferAttribute(cpos, 3)); cg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+        cg.setIndex(cidx); cg.computeVertexNormals();
+        if (!chevTexCache[rib.chevron]) chevTexCache[rib.chevron] = T.makeChevronTexture(rib.chevron);
+        const ctex = chevTexCache[rib.chevron].clone();
+        ctex.needsUpdate = true; ctex.wrapS = THREE.RepeatWrapping; ctex.wrapT = THREE.RepeatWrapping; ctex.flipY = false;
+        const cmat = new THREE.MeshBasicMaterial({ map: ctex, transparent: true, opacity: 0.30, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+        root.add(new THREE.Mesh(cg, cmat));
+        anim.push({ tex: ctex, ay: -1.25 });
       }
       // dashed centre line
       const dashPos = [], dashIdx = [];

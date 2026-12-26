@@ -101,6 +101,9 @@ function loadRace(opts = {}) {
   // v5 board: rows belong to the previous field → rebuild them for the new marbles
   app.rowEls.clear(); app.boardSig = ''; $('boardList').innerHTML = '';
   app.courseView = buildCourseView(scene, app.course, race.world);
+  // per-course scene fog: the 3-D circuit is ~10× larger, so its camera sits far back and the default
+  // space fog would wash the whole track out (desktop and phone alike)
+  if (scene.fog) scene.fog.density = app.course.view.fog ?? 0.0085;
 
   const low = stage.soft && list.length > 45;
   for (let i = 0; i < list.length; i++) {
@@ -333,6 +336,9 @@ function beginRace() {
   renderBoard();
   let n = 3;
   showCount(String(n)); sound.count(n);
+  // wall-clock deadline: on a slow device (few fps) setInterval callbacks can only run between long
+  // frames, which stretched the 3-2-1 countdown to many seconds — the frame loop ends it on time
+  app.countdownEnd = performance.now() + 4 * 380 + 120;
   app.countdownTimer = setInterval(() => {
     n--;
     if (n > 0) { showCount(String(n)); sound.count(n); }
@@ -501,12 +507,28 @@ function setPickMode(mode) {
 }
 
 // ---------------------------------------------------------------- camera helpers
-function computeFollow(lp) {
+function computeFollow(lp, info) {
   const cf = app.course.camera;
   const P = { x: lp[0], y: lp[1], z: lp[2] };
-  if (typeof cf.follow === 'function') return cf.follow(P);
+  if (typeof cf.follow === 'function') return cf.follow(P, info);
   const off = cf.follow.offset, look = cf.follow.look;
   return { pos: [lp[0] + off[0], lp[1] + off[1], lp[2] + off[2]], target: [lp[0] + look[0], lp[1] + look[1], lp[2] + look[2]] };
+}
+
+// speed (u/s, 1× sim units) of the marble the follow camera is riding: picked friend or current leader
+function leaderSpeed() {
+  if (app.state !== 'racing' && app.state !== 'done') return 0;
+  let b = null;
+  if (app.followIdx != null) {
+    b = race.balls[app.followIdx];
+    if (b && b.finished) return 0;
+  } else {
+    const st = race.standings().find((s) => !s.finished);
+    b = st ? st.ball : null;
+  }
+  if (!b) return 0;
+  const v = b.body.velocity;
+  return Math.hypot(v.x, v.y, v.z);
 }
 
 function leaderPos() {
@@ -555,13 +577,17 @@ function onResize() {
 // ---------------------------------------------------------------- render loop
 let lastT = performance.now();
 function frame(now) {
-  // frame dt cap 0.1 s (physics uses fixed 1/120 sub-steps, so slow devices still keep true 2×/4× pacing)
-  const dt = Math.min(0.1, Math.max(0.001, (now - lastT) / 1000));
+  // frame dt cap 0.4 s (physics uses fixed 1/120 sub-steps, so slow devices still keep true
+  // 2×/4× pacing: the old 0.1 s cap made a 3-fps software-GL machine run at a quarter speed)
+  const dt = Math.min(0.4, Math.max(0.001, (now - lastT) / 1000));
   lastT = now;
   app.t += dt;
 
   if (!app.paused && (app.state === 'racing' || app.state === 'idle' || app.state === 'countdown')) {
     race.advance(dt, app.state === 'racing' ? app.speed : 1);
+  }
+  if (app.state === 'countdown' && app.countdownEnd && performance.now() >= app.countdownEnd) {
+    clearInterval(app.countdownTimer); app.countdownTimer = null; hideCount(); doStart();
   }
   if (app.courseView) app.courseView.update(dt, app.t);
   syncMarbles(dt);
@@ -576,8 +602,8 @@ function frame(now) {
   if (app.cameraMode === 'follow') {
     const lp = leaderPos();
     if (lp) {
-      const f = computeFollow(lp);
-      const nf = { pos: new THREE.Vector3(f.pos[0], f.pos[1], f.pos[2]), target: new THREE.Vector3(f.target[0], f.target[1], f.target[2]) };
+      const f = computeFollow(lp, { speed: leaderSpeed() });
+      const nf = { pos: new THREE.Vector3(f.pos[0], f.pos[1], f.pos[2]), target: new THREE.Vector3(f.target[0], f.target[1], f.target[2]), speed01: f.speed01 || 0 };
       // v5: no hard snap — the rig glides with a faster damping rate across big jumps (wormhole)
       rig.follow = nf;
       rig.setLeader(true);
@@ -593,7 +619,9 @@ function frame(now) {
     app.boardTimer += dt;
     if (app.boardTimer >= 0.2) { app.boardTimer = 0; renderBoard(); updateStartButton(); }
   }
-  renderer.render(scene, camera);
+  // the winner dialog freezes the race: don't re-render the frozen 3-D scene underneath it (on a
+  // slow software-GL device a blurred dialog over a live canvas drops frames to <1 fps)
+  if (app.state !== 'done' || $('winnerBackdrop').hidden) renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
 
