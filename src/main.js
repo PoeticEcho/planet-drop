@@ -32,6 +32,8 @@ const app = {
   speed: 2,
   layoutSeed: 0,
   cameraMode: 'top',
+  followIdx: null,            // v5: friend picked in the left leaderboard → camera follows that ball
+  rowEls: new Map(), boardSig: '',
   pickMode: 'first',
   pickN: 3,
   nameText: presetText(9),
@@ -96,6 +98,8 @@ function loadRace(opts = {}) {
   if (opts.spawnSeed != null) loadOpts.spawnSeed = opts.spawnSeed;
   race.loadCourse(app.course, list, loadOpts);
   race.setPick(app.pickMode, Math.min(app.pickN, list.length));
+  // v5 board: rows belong to the previous field → rebuild them for the new marbles
+  app.rowEls.clear(); app.boardSig = ''; $('boardList').innerHTML = '';
   app.courseView = buildCourseView(scene, app.course, race.world);
 
   const low = stage.soft && list.length > 45;
@@ -119,6 +123,7 @@ function loadRace(opts = {}) {
   app.state = 'idle';
   app.speed = 2;                 // v2: 2× is the default race speed (toggle → 4×)
   app.focusCam = null;
+  app.followIdx = null;
   updateSpeedButton();
   rig.snap();
   syncMarbles(0, true);
@@ -153,7 +158,7 @@ function syncMarbles(dt, snap = false) {
       m.obj.badge.position.set(p[0], p[1] + 0.8, p[2]);
       continue;
     }
-    const p = body.position;
+    const p = body.interpolatedPosition;
     m.obj.body.visible = true;
     m.obj.body.scale.setScalar(1);
     m.obj.body.position.set(p.x, p.y, p.z);
@@ -161,7 +166,7 @@ function syncMarbles(dt, snap = false) {
       _euler.set(0.32, app.t * 0.55 + i * 0.61, 0.14);
       m.obj.body.quaternion.setFromEuler(_euler);
     } else {
-      const q = body.quaternion;
+      const q = body.interpolatedQuaternion;
       m.obj.body.quaternion.set(q.x, q.y, q.z, q.w);
     }
     m.obj.badge.visible = true;
@@ -178,13 +183,15 @@ function updateCourseTabs() {
 function rowHtml(s) {
   const sw = swatchOf(s.ball);
   const pct = s.finished ? '완주' : Math.round(s.progress * 100) + '%';
-  return `<li class="brow${s.finished ? ' is-win' : ''}"><span class="rk">${s.rank}</span>` +
+  const sel = app.followIdx === s.ball.idx ? ' is-follow' : '';
+  const aria = app.followIdx === s.ball.idx ? 'true' : 'false';
+  return `<li class="brow${s.finished ? ' is-win' : ''}${sel}" data-idx="${s.ball.idx}" role="button" tabindex="0" aria-pressed="${aria}" title="${esc(s.ball.name)} 추적하기"><span class="rk">${s.rank}</span>` +
     `<span class="sw" style="background:${sw};color:${sw}"></span>` +
-    `<span class="nm">${esc(s.ball.name)}</span><span class="pc">${pct}</span></li>`;
+    `<span class="nm">${esc(s.ball.name)}</span><span class="eye" aria-hidden="true">👁</span><span class="pc">${pct}</span></li>`;
 }
 
 function renderBoard() {
-  const topEl = $('boardTop'), botEl = $('boardBottom'), sepEl = $('boardSep');
+  const listEl = $('boardList'), sepEl = $('boardSep'), botEl = $('boardBottom');
   const board = $('board');
   const n = race.balls.length;
   let st;
@@ -193,20 +200,77 @@ function renderBoard() {
   } else {
     st = race.standings();
   }
-  let top, bottom;
-  if (st.length <= 4) { top = st; bottom = []; }
-  else if (st.length <= 6) { top = st.slice(0, 3); bottom = st.slice(3); }
-  else { top = st.slice(0, 3); bottom = st.slice(-3); }
-  topEl.innerHTML = top.map(rowHtml).join('');
-  botEl.innerHTML = bottom.map(rowHtml).join('');
-  sepEl.hidden = bottom.length === 0;
+  // v5: the whole field is listed (one compact, internally scrollable list) so any friend — 1위부터
+  // N위까지 — can be tapped to follow that marble's camera. Rows are live DOM nodes patched in
+  // place (never a full innerHTML rebuild), so a tap is never lost while the ranking updates.
+  const titleTxt = (app.state === 'idle' || app.state === 'countdown') ? '출전 명단'
+    : app.state === 'racing' ? '실시간 순위' : '최종 결과';
+  const metaTxt = (app.state === 'idle' || app.state === 'countdown') ? `${n}명`
+    : app.state === 'racing' ? `남은 ${race.activeCount()}` : `완주 ${race.finishOrder.length}`;
+  const followBall = app.followIdx != null ? race.balls[app.followIdx] : null;
+  const sig = st.map((s) => `${s.ball.idx}:${s.rank}:${s.finished ? 'F' : Math.round(s.progress * 100)}`).join('|')
+    + `#${app.state}#${app.followIdx ?? ''}#${titleTxt}#${metaTxt}`;
+  if (sig === app.boardSig) return;      // nothing visible changed → leave the DOM alone
+  app.boardSig = sig;
+
+  const keepTop = listEl.scrollTop;
+  for (let i = 0; i < st.length; i++) {
+    const s = st[i];
+    const li = boardRowEl(s.ball.idx, s.ball.name);
+    if (listEl.children[i] !== li) listEl.insertBefore(li, listEl.children[i] || null);
+    li.children[0].textContent = String(s.rank);
+    li.children[4].textContent = s.finished ? '완주' : Math.round(s.progress * 100) + '%';
+    li.classList.toggle('is-win', !!s.finished);
+    li.classList.toggle('is-follow', app.followIdx === s.ball.idx);
+    li.setAttribute('aria-pressed', app.followIdx === s.ball.idx ? 'true' : 'false');
+  }
+  while (listEl.children.length > st.length) listEl.removeChild(listEl.lastElementChild);
+  listEl.scrollTop = keepTop;
+  botEl.innerHTML = '';
+  sepEl.hidden = true;
   board.classList.toggle('is-idle', app.state === 'idle' || app.state === 'countdown');
   board.classList.toggle('is-racing', app.state === 'racing');
+  const followEl = $('boardFollow');
+  if (followBall) { followEl.hidden = false; $('followName').textContent = followBall.name; }
+  else { followEl.hidden = true; }
+  $('boardTitle').textContent = titleTxt;
+  $('boardMeta').textContent = metaTxt;
+}
 
-  const title = $('boardTitle'), meta = $('boardMeta');
-  if (app.state === 'idle' || app.state === 'countdown') { title.textContent = '출전 명단'; meta.textContent = `${n}명`; }
-  else if (app.state === 'racing') { title.textContent = '실시간 순위'; meta.textContent = `남은 ${race.activeCount()}`; }
-  else { title.textContent = '최종 결과'; meta.textContent = `완주 ${race.finishOrder.length}`; }
+// v5: rows are created once per marble and then patched in place.
+function boardRowEl(idx, name) {
+  let li = app.rowEls.get(idx);
+  if (li) return li;
+  li = document.createElement('li');
+  li.className = 'brow';
+  li.dataset.idx = idx;
+  li.setAttribute('role', 'button');
+  li.setAttribute('tabindex', '0');
+  li.title = `${name} 추적하기`;
+  const sw = swatchOf(race.balls[idx]);
+  li.innerHTML = `<span class="rk"></span><span class="sw" style="background:${sw};color:${sw}"></span><span class="nm">${esc(name)}</span><span class="eye" aria-hidden="true">👁</span><span class="pc"></span>`;
+  app.rowEls.set(idx, li);
+  return li;
+}
+
+// v5: pick a friend in the leaderboard → the follow camera locks onto that marble (tap again or
+// press 전체/사선 to release). Selecting the same row twice goes back to chasing the leader.
+function pickFollow(idx) {
+  if (!race.balls[idx]) return;
+  if (app.followIdx === idx) {
+    app.followIdx = null;
+    toast('추적 해제 · 선두 추격으로 복귀');
+    renderBoard();
+    return;
+  }
+  app.followIdx = idx;
+  app.cameraMode = 'follow';
+  rig.setMode('follow');
+  for (const b of document.querySelectorAll('#camSeg button')) b.classList.toggle('is-active', b.dataset.cam === 'follow');
+  const nm = race.balls[idx].name;
+  if (app.state === 'racing' || app.state === 'done') toast(`👁 ${nm} 추적 중 — 같은 행을 다시 누르면 해제`);
+  else toast(`👁 ${nm} 선택 — 출발하면 이 친구를 추적합니다`);
+  renderBoard();
 }
 
 function modeLabel() {
@@ -447,9 +511,18 @@ function computeFollow(lp) {
 
 function leaderPos() {
   if (app.state !== 'racing' && app.state !== 'done') return null;
+  // v5: a friend picked in the leaderboard takes priority — keep following until they finish
+  if (app.followIdx != null) {
+    const fb = race.balls[app.followIdx];
+    if (fb) {
+      if (fb.finished) return fb.lastPos;
+      const q = fb.body.interpolatedPosition;
+      return [q.x, q.y, q.z];
+    }
+  }
   const st = race.standings();
   const leader = st.find((s) => !s.finished);
-  if (leader) { const p = leader.ball.body.position; return [p.x, p.y, p.z]; }
+  if (leader) { const p = leader.ball.body.interpolatedPosition; return [p.x, p.y, p.z]; }
   if (race.finishOrder.length) return race.finishOrder[race.finishOrder.length - 1].lastPos;
   return null;
 }
@@ -458,6 +531,7 @@ function setCamera(mode) {
   app.cameraMode = mode;
   rig.setMode(mode);
   for (const b of document.querySelectorAll('#camSeg button')) b.classList.toggle('is-active', b.dataset.cam === mode);
+  if (app.followIdx != null) { app.followIdx = null; renderBoard(); }
   if (mode === 'follow') {
     const lp = leaderPos();
     if (!lp) toast('출발하면 선두 구슬을 추격합니다');
@@ -504,8 +578,7 @@ function frame(now) {
     if (lp) {
       const f = computeFollow(lp);
       const nf = { pos: new THREE.Vector3(f.pos[0], f.pos[1], f.pos[2]), target: new THREE.Vector3(f.target[0], f.target[1], f.target[2]) };
-      // a wormhole teleport (or a huge leader jump) snaps the follow camera cleanly instead of gliding across the map
-      if (rig.follow && rig.follow.pos.distanceTo(nf.pos) > 8) rig.snapFollow();
+      // v5: no hard snap — the rig glides with a faster damping rate across big jumps (wormhole)
       rig.follow = nf;
       rig.setLeader(true);
     } else { rig.follow = null; rig.setLeader(null); }
@@ -554,6 +627,19 @@ function bind() {
     sound.click();
     setCamera(b.dataset.cam);
   });
+  // v5: tap / click a leaderboard row to follow that friend's marble
+  const onBoardPick = (e) => {
+    const row = e.target.closest('.brow'); if (!row) return;
+    sound.click();
+    pickFollow(+row.dataset.idx);
+  };
+  $('boardList').addEventListener('click', onBoardPick);
+  $('boardList').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const row = e.target.closest('.brow'); if (!row) return;
+    e.preventDefault(); sound.click(); pickFollow(+row.dataset.idx);
+  });
+  $('boardFollow').addEventListener('click', () => { sound.click(); app.followIdx = null; renderBoard(); toast('추적 해제 · 선두 추격으로 복귀'); });
   $('btnSpeed').addEventListener('click', () => {
     app.speed = app.speed === 2 ? 4 : 2;
     updateSpeedButton();
@@ -609,7 +695,7 @@ window.__planetDrop = {
   get app() { return app; },
   get rig() { return rig; },
   get camera() { return camera; },
-  setCourse, beginRace, resetRace, setCamera, setPickMode,
+  setCourse, beginRace, resetRace, setCamera, setPickMode, pickFollow,
   loadRace,
   // verification helper: pin the camera on a stage for a close-up shot (null releases it)
   focusCamera(pos, target) { app.focusCam = pos ? { pos, target } : null; },
@@ -627,6 +713,8 @@ window.__planetDrop = {
       active: r.activeCount(),
       stats: r.stats,
       cameraMode: app.cameraMode, speed: app.speed,
+      followIdx: app.followIdx,
+      followName: app.followIdx != null && race.balls[app.followIdx] ? race.balls[app.followIdx].name : null,
       seed: { layout: r.layoutSeed, spawn: r.spawnSeed },
       gimmicks: { fields: r.gravityFields.length, wormholes: r.wormholes.length },
       viewport: { w: innerWidth, h: innerHeight },

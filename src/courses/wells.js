@@ -137,7 +137,15 @@ export function wellSwirl(well, ball, h, race, opt = {}) {
   if (r < 0.05 || r > well.rimR + 0.45) return false;
   if (p.y < well.throatY - 0.45 || p.y > well.rimY + 1.5) return false;
   const accel = opt.accel ?? 9, drag = opt.drag ?? 0.55, agit = opt.agit ?? 1.6;
-  const orbit = opt.orbit ?? 0.86;   // fraction of circular speed the swirl holds; closer to 1 = longer spiral
+  // v5: per-ball, per-bowl dwell guard — a marble that has orbited long past the planned spiral
+  // slowly loses the swirl lift and sinks out, so no single ball can circle forever.
+  const dwellKey = well.cx + ':' + well.cz;
+  ball._wd = ball._wd || {};
+  const wd = (ball._wd[dwellKey] = (ball._wd[dwellKey] || 0) + h);
+  if (p.y < well.throatY - 0.1) ball._wd[dwellKey] = 0;        // dropped through → next visit starts fresh
+  const d0 = opt.dwellStart ?? 25, d1 = opt.dwellEnd ?? 38;
+  const hold = 1 - smoothstep(d0, d1, wd);                     // 1 → 0 as dwell passes the window
+  const orbit = (opt.orbit ?? 0.86) * hold + 0.5 * (1 - hold);
   const centerFade = smoothstep(well.throatR, well.throatR + 0.85, r);
   const rimFade = 1 - smoothstep(Math.max(well.throatR + 0.5, well.rimR - 0.55), well.rimR, r) * 0.6;
   const tx = -dz / r, tz = dx / r;
@@ -145,8 +153,8 @@ export function wellSwirl(well, ball, h, race, opt = {}) {
   const k = well.slopeOf(r);
   const inv = 1 / Math.sqrt(1 + k * k);
   const vOrb = Math.sqrt(well.g * r * k * inv * inv);
+  const a = accel * centerFade * rimFade * h * (0.35 + 0.65 * hold);
   if (vt < orbit * vOrb) {
-    const a = accel * centerFade * rimFade * h;
     v.x += tx * a; v.z += tz * a;
   }
   const d = 1 - drag * centerFade * h;

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
   <meta name="theme-color" content="#050818" />
   <title>행성 룰렛 · Planet Drop — 3D 우주 구슬 추첨기</title>
-  <meta name="description" content="은하 깔때기 · 소행성 핀볼 · 궤도 슬라롬 — 우주 행성 테마 3D 구슬 추첨기. 1~9번 태양계 행성부터 100번 우주 마블까지." />
+  <meta name="description" content="은하 깔때기 · 소행성 핀볼 · 궤도 슬라롬 · 오비트 그랑프리(레이싱 트랙) — 우주 행성 테마 3D 구슬 추첨기. 1~9번 태양계 행성부터 100번 우주 마블까지." />
   <meta property="og:title" content="행성 룰렛 · Planet Drop" />
   <meta property="og:description" content="우주 행성 테마 3D 구슬 추첨기 — 3개 코스, 2~100명 참가, 1등·꼴찌·선착순 뽑기" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='17' fill='%235ee7ff'/%3E%3Cellipse cx='32' cy='32' rx='29' ry='9' fill='none' stroke='%23ffd166' stroke-width='5' transform='rotate(-24 32 32)'/%3E%3C/svg%3E" />
@@ -25,15 +25,17 @@
         <button class="ctab is-active" type="button" data-course="funnel"><span aria-hidden="true">🌀</span><em>깔때기</em></button>
         <button class="ctab" type="button" data-course="pinball"><span aria-hidden="true">☄️</span><em>핀볼</em></button>
         <button class="ctab" type="button" data-course="slalom"><span aria-hidden="true">🛸</span><em>슬라롬</em></button>
+        <button class="ctab" type="button" data-course="track"><span aria-hidden="true">🏁</span><em>트랙</em></button>
       </nav>
       <button class="btn-setup" id="btnSetup" type="button" aria-haspopup="dialog"><span>참가자</span><b id="setupCount">9</b></button>
     </header>
 
     <aside class="board is-idle" id="board" aria-live="off">
       <div class="board-head"><span class="live-dot"></span><span id="boardTitle">출전 명단</span><span class="board-meta" id="boardMeta">9명</span></div>
-      <ol class="board-list" id="boardTop"></ol>
-      <div class="board-sep" id="boardSep"><span>···</span></div>
-      <ol class="board-list" id="boardBottom"></ol>
+      <button class="board-follow" id="boardFollow" type="button" hidden><span aria-hidden="true">👁</span> <b id="followName"></b> 추적 중 <span class="bf-x" aria-hidden="true">✕</span></button>
+      <ol class="board-list" id="boardList" aria-label="실시간 순위 (누르면 그 친구를 추적)"></ol>
+      <div class="board-sep" id="boardSep" hidden><span>···</span></div>
+      <ol class="board-list" id="boardBottom" hidden></ol>
     </aside>
 
     <div class="mode-chip" id="modeChip">🎯 1등 뽑기</div>

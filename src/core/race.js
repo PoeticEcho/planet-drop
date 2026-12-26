@@ -5,6 +5,19 @@ import { makeRng, hash32, qAxisAngle, qMul, clamp } from './qmath.js';
 export const BALL_R = 0.3;
 export const FIXED_STEP = 1 / 120;
 
+// v5 pack dynamics ("우주 드래프트") — a positional, identity-blind rubber band that keeps the pack
+// tight so the lead can change hands late in the race. Every marble is subject to the same rule
+// (same physics body, same rule by gap to the leader), so ball fairness is untouched.
+export const PACK_DEFAULT = {
+  enabled: true,
+  catchUp: 0.24,      // per-second speed gain rate for a trailing marble (× terminal speed)
+  leaderSlow: 0.42,   // per-second speed loss rate for a lone leader
+  startGap: 0.012,    // progress gap before drafting starts
+  fullGap: 0.09,      // gap at which a trailer gets the full catch-up
+  leadGap: 0.010,     // gap to 2nd place before the leader starts feeling the brake
+  leadFade: 0.035,    // gap span over which the leader brake ramps to full
+};
+
 const C = CANNON;
 
 function quatToCannon(q, out) {
@@ -54,6 +67,8 @@ export class Race {
     this.jumpPads = [];
     this.tickers = [];
     this.bodyBySolid = new Map();
+    this.packCfg = { ...PACK_DEFAULT };
+    this._packClock = 0;
   }
 
   on(type, fn) {
@@ -72,6 +87,8 @@ export class Race {
     this.courseId = course.id;
     this.participants = participants.map((p) => ({ name: p.name, weight: p.weight ?? 1 }));
     this.maxSpeed = course.maxSpeed ?? 16;
+    this.packCfg = course.pack === false ? null : { ...PACK_DEFAULT, ...(course.pack || {}) };
+    this._packClock = 0;
     this.stats = freshStats();
     this.result = null;
     this.finishOrder = [];
@@ -223,6 +240,12 @@ export class Race {
         fieldDwell: new Float32Array(this.gravityFields.length),
         padCd: 0,
         laneFlag: null,
+        still: 0,
+        trap: 0,
+        anchor: new C.Vec3(),
+        packBoost: 0,
+        leadBrake: 0,
+        prog: 0,
       };
       body.addEventListener('collide', (ev) => this._onBallCollide(ball, ev));
       this.balls.push(ball);
@@ -297,6 +320,13 @@ export class Race {
       b.wormCount = 0;
       b.padCd = 0;
       b.laneFlag = null;
+      b.still = 0;
+      b.trap = 0;
+      b.packBoost = 0;
+      b.leadBrake = 0;
+      b.prog = 0;
+      this._packClock = 0;
+      b.anchor.set(s.pos[0], s.pos[1], s.pos[2]);
       if (b.fieldDwell) b.fieldDwell.fill(0);
       const body = b.body;
       if (!this.world.bodies.includes(body)) this.world.addBody(body);
@@ -456,10 +486,79 @@ export class Race {
         steps++;
       }
       if (this.accum > FIXED_STEP * maxSteps) this.accum = 0;
+      // v5 physics↔render interpolation: publish previous→current poses blended by the leftover
+      // accumulator fraction (alpha) so the renderer draws smooth sub-step motion at any speed.
+      this._interpolate(clamp(this.accum / FIXED_STEP, 0, 1));
       return steps;
     }
     if (this.state === 'idle') this.advanceIdle(dt);
     return 0;
+  }
+
+  _interpolate(alpha) {
+    const balls = this.balls;
+    for (let i = 0; i < balls.length; i++) {
+      const b = balls[i];
+      if (!b.active) continue;
+      const body = b.body;
+      const pp = body.previousPosition, p = body.position, ip = body.interpolatedPosition;
+      // a teleport (wormhole / rare rescue) must not smear across the map for one frame
+      const dx = p.x - pp.x, dy = p.y - pp.y, dz = p.z - pp.z;
+      if (dx * dx + dy * dy + dz * dz > 6.25) {
+        ip.copy(p);
+        body.interpolatedQuaternion.copy(body.quaternion);
+        continue;
+      }
+      pp.lerp(p, alpha, ip);
+      body.previousQuaternion.slerp(body.quaternion, alpha, body.interpolatedQuaternion);
+      body.interpolatedQuaternion.normalize();
+    }
+  }
+
+  // v5 pack dynamics — recomputed every 0.05 s: who is trailing (draft boost) and whether the
+  // leader is far enough ahead to feel a gentle governor.
+  _updatePack() {
+    const pk = this.packCfg;
+    if (!pk || !pk.enabled) return;
+    const course = this.course;
+    const balls = this.balls;
+    let lead = -1, second = -1;
+    for (let i = 0; i < balls.length; i++) {
+      const b = balls[i];
+      if (!b.active) continue;
+      const pr = course.progress(b.body.position);
+      b.prog = pr;
+      if (pr > lead) { second = lead; lead = pr; } else if (pr > second) second = pr;
+    }
+    if (lead < 0 || second < 0) {
+      for (const b of balls) { b.packBoost = 0; b.leadBrake = 0; }
+      return;
+    }
+    const bt = clamp((lead - second - pk.leadGap) / pk.leadFade, 0, 1);
+    const span = Math.max(1e-4, pk.fullGap - pk.startGap);
+    for (let i = 0; i < balls.length; i++) {
+      const b = balls[i];
+      if (!b.active) continue;
+      const gap = lead - b.prog;
+      b.packBoost = clamp((gap - pk.startGap) / span, 0, 1);
+      b.leadBrake = gap <= 1e-6 ? bt : 0;
+    }
+  }
+
+  _applyPack(ball, h) {
+    const pk = this.packCfg;
+    if (!pk || !pk.enabled) return;
+    const k = ball.packBoost * pk.catchUp - ball.leadBrake * pk.leaderSlow;
+    if (k === 0) return;
+    const v = ball.body.velocity;
+    if (v.x * v.x + v.y * v.y + v.z * v.z < 0.04) return;
+    const m = 1 + k * h;
+    v.x *= m; v.y *= m; v.z *= m;
+    // optional soft ceiling for draft assists (keeps a boosted chaser from rocketing off a banked bend)
+    if (pk.vmax) {
+      const sp = Math.hypot(v.x, v.y, v.z);
+      if (sp > pk.vmax) { const f = pk.vmax / sp; v.x *= f; v.y *= f; v.z *= f; }
+    }
   }
 
   // v4 jump pads: stepping on a pad flings the ball along the pad normal + sideways (per-ball cooldown).
@@ -499,6 +598,8 @@ export class Race {
     for (const u of this.updaters) u.step(h, this);
     const balls = this.balls;
 
+    this._packClock += h;
+    if (this._packClock >= 0.05) { this._packClock = 0; this._updatePack(); }
     for (let i = 0; i < balls.length; i++) {
       const b = balls[i];
       if (!b.active) continue;
@@ -508,6 +609,7 @@ export class Race {
       this._applyJumpPads(b, h);
       if (this.tickers.length) for (const t of this.tickers) t(b, h, this);
       this._applyGravityFields(b, h);
+      this._applyPack(b, h);
       // clamp runaway speed
       const v = body.velocity;
       let sp2 = v.x * v.x + v.y * v.y + v.z * v.z;
@@ -567,8 +669,20 @@ export class Race {
         const moved = Math.hypot(dx, dy, dz);
         const sp = Math.hypot(v.x, v.y, v.z);
         const prog = course.progress(p);
+        // v5: how long has this marble been truly motionless, or jiggling inside one small pocket
+        // without making net progress? Teleport-style rescues only after ~3–4 s of that; everything
+        // before is a gentle velocity nudge.
+        if (sp < 0.06) b.still = (b.still || 0) + dtc; else b.still = 0;
         // v4: marbles queued behind a closed shutter gate are 'held' on purpose — don't nudge them
         const held = !!(course.held && course.held(p));
+        if (held) { b.still = 0; b.trap = 0; b.anchor.set(p.x, p.y, p.z); }
+        else if (prog > b.lastProgress + 0.004) {
+          b.trap = 0; b.anchor.set(p.x, p.y, p.z);
+        } else {
+          const ax = p.x - b.anchor.x, ay = p.y - b.anchor.y, az = p.z - b.anchor.z;
+          if (ax * ax + ay * ay + az * az > 1.44) { b.anchor.set(p.x, p.y, p.z); b.trap = 0; }   // roaming freely (e.g. swirling a bowl)
+          else b.trap = (b.trap || 0) + dtc;
+        }
         if (held) {
           this.stats.heldTicks++;
           b.stuck = 0;
@@ -591,14 +705,16 @@ export class Race {
           if (moved > 0.2) b.stuck = 0;
         }
         // v4 net-progress watchdog: a marble that keeps moving but never advances (pocket /
-        // boost-pad trampoline) gets a strong nudge after 14 s without new progress
+        // boost-pad trampoline / resting on a gate plank) gets a strong nudge after 14 s without new
+        // progress (courses with watchdogTeleport may use the desperate rescue instead)
         if (held) b.noProg = 0;
         else if (prog <= b.lastProgress + 0.004) {
           b.noProg = (b.noProg || 0) + dtc;
-          if (b.noProg > 14) {
+          if (b.noProg > (course.watchdogSec || 14)) {
             b.noProg = 0;
             this.stats.rescues++;
             b.stuck = Math.max(b.stuck, 4);
+            if (course.watchdogTeleport) b.trap = Math.max(b.trap || 0, 4.5);
             course.nudge(b, 4, this);
           }
         } else b.noProg = 0;

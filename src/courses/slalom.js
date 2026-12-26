@@ -275,8 +275,8 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
         half: [0.12, 0.62, Z_HALF - 0.03],
         closedLocal: [dGate - LR / 2, 0.12 + 0.62 - 0.04, 0],
         liftLocal: [0, 1, 0], liftDist: 1.35,
-        closedDwell: 7.0 + lrng() * 1.5, openDwell: 1.0 + lrng() * 0.3,
-        initialDwell: 4.0 + lrng() * 1.5, speed: 1.4,
+        closedDwell: 4.2 + lrng() * 1.2, openDwell: 1.1 + lrng() * 0.3,
+        initialDwell: 2.6 + lrng() * 1.2, speed: 1.6,
         behindLocal: [-1, 0, 0], queueLen: 5.4,
         color: STAGE_THEME.shutter.color, glow: STAGE_THEME.shutter.glow,
       });
@@ -669,13 +669,15 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
       const v = ball.body.velocity;
       const rng = race.rng || Math.random;
       ball.body.angularVelocity.set(0, 0, 0);
+      // v5: position resets only after ~3 s of continuous stillness; everything else is a push.
+      const desperate = (ball.still || 0) >= 3.0 || (ball.trap || 0) >= 4.0;
       if (p.y < V_RIM_Y - 0.02) {
         const r = Math.hypot(p.x, p.z) || 1;
         const tx = -p.z / r, tz = p.x / r;
         v.x += tx * 1.1 - (p.x / r) * (2.2 + attempt * 0.7);
         v.z += tz * 1.1 - (p.z / r) * (2.2 + attempt * 0.7);
         v.y -= 1.2;
-        if (attempt >= 3) { p.x *= 0.8; p.z *= 0.8; v.y -= 1.4; }
+        if (desperate && attempt >= 3) { p.x *= 0.8; p.z *= 0.8; v.y -= 1.4; }
         return;
       }
       if (p.y < MIDV.rimY + 0.02 && p.y > MIDV.throatY - 0.3 && Math.hypot(p.x - MIDV.cx, p.z) < MIDV.rimR + 0.3) {
@@ -685,7 +687,7 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
         v.x += tx * 1.1 - (dx / r) * (2.2 + attempt * 0.7);
         v.z += tz * 1.1 - (dz / r) * (2.2 + attempt * 0.7);
         v.y -= 1.2;
-        if (attempt >= 3) { p.x = MIDV.cx + dx * 0.55; p.z = dz * 0.55; v.y -= 1.4; }
+        if (desperate && attempt >= 3) { p.x = MIDV.cx + dx * 0.55; p.z = dz * 0.55; v.y -= 1.4; }
         return;
       }
       const k = rampAt(p);
@@ -696,8 +698,8 @@ export function buildSlalomCourse({ layoutSeed = 0 } = {}) {
       v.x += R.lx[0] * push;
       v.y += R.lx[1] * push - 0.6;
       v.z += side * (2.2 + attempt * 0.6);
-      if (attempt >= 2 && Math.abs(p.z) < 0.6) p.z = side * 0.95;
-      if (attempt >= 3) {
+      if (desperate && attempt >= 2 && Math.abs(p.z) < 0.6) p.z = side * 0.95;
+      if (desperate && attempt >= 3) {
         const x = clamp(p.x + R.lx[0] * 0.5, Math.min(R.xHi, R.xLo), Math.max(R.xHi, R.xLo));
         const y = surfaceY(k, x) + 0.45;
         p.set(x, y, side * 0.95);

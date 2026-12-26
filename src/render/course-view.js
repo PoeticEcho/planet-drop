@@ -563,6 +563,101 @@ export function buildCourseView(scene, course, world) {
     }
   }
 
+  // ------------------------------------------------------------ v5 ribbon track (course.track)
+  // One continuous ribbon mesh + two neon guardrail walls built from the sampled centreline — no
+  // visible box seams (physics uses stepped boxes, visuals are a smooth strip).
+  if (course.track && course.track.ribbons) {
+    const RAIL_VIS = 1.46, CURB_W = 0.22;
+    for (const rib of course.track.ribbons) {
+      const nd = rib.nodes, n = nd.length;
+      if (n < 2) continue;
+      const mkStrip = (l0, l1, colorFn) => {
+        const pos = new Float32Array(n * 2 * 3), col = new Float32Array(n * 2 * 3);
+        const idx = [];
+        const c = new THREE.Color();
+        for (let i = 0; i < n; i++) {
+          const p = nd[i];
+          const w = p.w;
+          const offA = p.L, offN = p.N;
+          const a0 = p.w ? 0 : 0;
+          const la = l0(w), lb = l1(w);
+          const va = [p.x + offA[0] * la, p.y + offA[1] * la, p.z + offA[2] * la];
+          const vb = [p.x + offA[0] * lb, p.y + offA[1] * lb, p.z + offA[2] * lb];
+          pos.set(va, i * 6); pos.set(vb, i * 6 + 3);
+          colorFn(c, i, va, vb);
+          col.set([c.r, c.g, c.b, c.r, c.g, c.b], i * 6);
+          if (i < n - 1) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        g.setIndex(idx);
+        g.computeVertexNormals();
+        return g;
+      };
+      const deckCol = new THREE.Color(rib.deckColor || '#5ee7ff');
+      const curbCol = new THREE.Color(rib.curb || '#ffd166');
+      const white = new THREE.Color('#ffffff');
+      // deck (slightly emissive standard material so it reads in the dark space lighting)
+      const deckGeo = mkStrip((w) => -(w - CURB_W), (w) => w - CURB_W, (c, i) => {
+        const k = 0.2 + 0.14 * Math.sin(i * 0.35);
+        c.copy(deckCol).lerp(new THREE.Color('#0a1636'), 0.72 - k);
+      });
+      const deckMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.52, metalness: 0.32, emissive: deckCol, emissiveIntensity: 0.22, side: THREE.DoubleSide });
+      root.add(new THREE.Mesh(deckGeo, deckMat));
+      // curb strips (alternating racing stripes on both edges)
+      for (const sd of [1, -1]) {
+        const cg = mkStrip((w) => sd * (w - CURB_W), (w) => sd * w, (c, i) => {
+          if (Math.floor(i / 2) % 2 === 0) c.copy(white); else c.copy(curbCol);
+        });
+        root.add(new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false })));
+      }
+      // guardrails: translucent walls + bright neon top band
+      for (const sd of [1, -1]) {
+        const wallPos = new Float32Array(n * 2 * 3), widx = [];
+        for (let i = 0; i < n; i++) {
+          const p = nd[i], w = p.w + 0.14;
+          const bx = p.x + p.L[0] * sd * w, by = p.y + p.L[1] * sd * w, bz = p.z + p.L[2] * sd * w;
+          wallPos.set([bx, by, bz, bx + p.N[0] * RAIL_VIS, by + p.N[1] * RAIL_VIS, bz + p.N[2] * RAIL_VIS], i * 6);
+          if (i < n - 1) { const a = i * 2; widx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+        }
+        const wg = new THREE.BufferGeometry();
+        wg.setAttribute('position', new THREE.BufferAttribute(wallPos, 3)); wg.setIndex(widx); wg.computeVertexNormals();
+        const rc = new THREE.Color(rib.railColor || '#5ee7ff');
+        const wall = new THREE.Mesh(wg, new THREE.MeshBasicMaterial({ color: rc, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
+        root.add(wall);
+        const bandPos = new Float32Array(n * 2 * 3), bidx = [];
+        for (let i = 0; i < n; i++) {
+          const p = nd[i], w = p.w + 0.14;
+          const bx = p.x + p.L[0] * sd * w, by = p.y + p.L[1] * sd * w, bz = p.z + p.L[2] * sd * w;
+          const h0 = RAIL_VIS - 0.14;
+          bandPos.set([bx + p.N[0] * h0, by + p.N[1] * h0, bz + p.N[2] * h0, bx + p.N[0] * RAIL_VIS, by + p.N[1] * RAIL_VIS, bz + p.N[2] * RAIL_VIS], i * 6);
+          if (i < n - 1) { const a = i * 2; bidx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+        }
+        const bg = new THREE.BufferGeometry();
+        bg.setAttribute('position', new THREE.BufferAttribute(bandPos, 3)); bg.setIndex(bidx); bg.computeVertexNormals();
+        root.add(new THREE.Mesh(bg, new THREE.MeshBasicMaterial({ color: rc, side: THREE.DoubleSide, toneMapped: false })));
+      }
+      // dashed centre line
+      const dashPos = [], dashIdx = [];
+      let vi = 0;
+      for (let i = 0; i < n - 1; i += 2) {
+        const a = nd[i], b = nd[i + 1];
+        const hw = 0.055;
+        for (const p of [a, b]) {
+          dashPos.push(p.x + p.L[0] * hw + p.N[0] * 0.02, p.y + p.L[1] * hw + p.N[1] * 0.02, p.z + p.L[2] * hw + p.N[2] * 0.02);
+          dashPos.push(p.x - p.L[0] * hw + p.N[0] * 0.02, p.y - p.L[1] * hw + p.N[1] * 0.02, p.z - p.L[2] * hw + p.N[2] * 0.02);
+        }
+        dashIdx.push(vi, vi + 1, vi + 2, vi + 1, vi + 3, vi + 2); vi += 4;
+      }
+      if (dashIdx.length) {
+        const dg = new THREE.BufferGeometry();
+        dg.setAttribute('position', new THREE.Float32BufferAttribute(dashPos, 3)); dg.setIndex(dashIdx);
+        root.add(new THREE.Mesh(dg, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.55, side: THREE.DoubleSide, toneMapped: false, depthWrite: false })));
+      }
+    }
+  }
+
   const _zeroQ = new THREE.Quaternion();
   return {
     root,

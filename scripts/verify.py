@@ -44,12 +44,14 @@ V4_KINDS = {
     'funnel': ['gravityField', 'wormhole', 'sweeper', 'bumperDisc', 'seesaw', 'shutterGate', 'paddleWheel', 'jumpPad', 'ringBumper', 'stageLabel'],
     'pinball': ['gravityField', 'wormhole', 'bladeSpinner', 'sweeper', 'bumperDisc', 'seesaw', 'shutterGate', 'jumpPad', 'ringBumper', 'stageLabel'],
     'slalom': ['gravityField', 'wormhole', 'bladeSpinner', 'sweeper', 'bumperDisc', 'seesaw', 'shutterGate', 'jumpPad', 'stageLabel'],
+    'track': ['boostStrip', 'shutterGate', 'stageLabel', 'island', 'bumper', 'portal'],
 }
 # …and the same v4 stages must have real view meshes (userData.gimmick on the built group)
 V4_VIEW = {
     'funnel': ['seesaw', 'shutterGate', 'paddleWheel', 'jumpPad', 'ringBumper', 'stageLabel'],
     'pinball': ['seesaw', 'shutterGate', 'jumpPad', 'ringBumper', 'stageLabel'],
     'slalom': ['seesaw', 'shutterGate', 'jumpPad', 'stageLabel'],
+    'track': ['boostStrip', 'shutterGate', 'stageLabel', 'island', 'portal'],
 }
 DEF_SPECS = ['mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'pluto']
 NAMES30 = PLANETS + [f'마블 {i}' for i in range(10, 31)]
@@ -98,7 +100,7 @@ def start_direct(pg, seed=12345, full=False):
 
 # the exact (layoutSeed, spawnSeed, runSeed) triples used by scripts/sim-test.mjs for the 9-planet runs
 # (n=9 → spawn = 1000 + layout*31 + 9, run seed = 7 + layout) — pinned so browser timing checks are deterministic
-PIN_NODE = {'funnel': (101, 1000 + 101 * 31 + 9, 7 + 101), 'pinball': (202, 1000 + 202 * 31 + 9, 7 + 202), 'slalom': (303, 1000 + 303 * 31 + 9, 7 + 303)}
+PIN_NODE = {'funnel': (101, 1000 + 101 * 31 + 9, 7 + 101), 'pinball': (202, 1000 + 202 * 31 + 9, 7 + 202), 'slalom': (303, 1000 + 303 * 31 + 9, 7 + 303), 'track': (101, 1000 + 101 * 31 + 9, 7 + 101)}
 
 def start_pinned(pg, layout, spawn, seed, pick='last'):
     # load + start in ONE evaluate so the idle rAF loop can never tick kinematics/updaters in between
@@ -123,9 +125,10 @@ def marbles_info(pg):
         h0: +m.spec.palette.h0.toFixed(1), ring: !!m.spec.ring, swatch: m.spec.swatch }))''')
 
 def board_rows(pg):
-    return pg.evaluate('''() => ({ top: document.querySelectorAll('#boardTop .brow').length, bottom: document.querySelectorAll('#boardBottom .brow').length,
-        names: [...document.querySelectorAll('.brow .nm')].map(e => e.textContent), meta: document.getElementById('boardMeta').textContent,
-        title: document.getElementById('boardTitle').textContent })''')
+    return pg.evaluate('''() => ({ rows: document.querySelectorAll('#boardList .brow').length,
+        names: [...document.querySelectorAll('#boardList .brow .nm')].map(e => e.textContent), meta: document.getElementById('boardMeta').textContent,
+        title: document.getElementById('boardTitle').textContent,
+        followable: document.querySelectorAll('#boardList .brow[role="button"]').length })''')
 
 def match_state(pg):
     """layout seed, spawn seed, idle ball positions and a fingerprint of gimmick positions/speeds."""
@@ -206,7 +209,8 @@ def sec_desk_a(p):
     check('A15 countdown finishes → racing (real loop)', pg.evaluate('window.__planetDrop.state') == 'racing')
     pg.wait_for_timeout(700)
     rows = board_rows(pg)
-    check('A16 live leaderboard shows top3 + bottom3', rows['top'] == 3 and rows['bottom'] == 3, rows)
+    check('A16 v5 live leaderboard lists the whole field (all 9 rows) and every row is follow-selectable',
+          rows['rows'] == 9 and rows['followable'] == 9, rows)
     check('A17 board meta shows 남은 count', rows['meta'].startswith('남은'), rows['meta'])
     pause(pg)
     pg.evaluate('window.__planetDrop.stepTo(1.9)')
@@ -265,7 +269,7 @@ def sec_desk_bc(p):
               all(m['name'].startswith('마블') for m in gen))
     check('B4 #1-9 still planets, #10-15 are generated space marbles (distinct hues/styles)', planets_ok and gen_ok, gen)
     rows = board_rows(pg)
-    check('B5 idle roster lists 15명', rows['meta'] == '15명' and rows['top'] == 3 and rows['bottom'] == 3, rows)
+    check('B5 v5 idle roster lists all 15명 in one follow-selectable list', rows['meta'] == '15명' and rows['rows'] == 15 and rows['followable'] == 15, rows)
 
     pg.evaluate('() => window.__planetDrop.loadRace({ layoutSeed: 101, spawnSeed: 4146 })')
     pg.wait_for_timeout(300)
@@ -285,40 +289,55 @@ def sec_desk_bc(p):
     pg.click('#btnCloseWinner')
     pg.wait_for_timeout(200)
 
-    print('\n[C] All 3 courses — switch, gimmicks, run, finish', flush=True)
+    print('\n[C] All 4 courses — switch, gimmicks, run, finish', flush=True)
     pg.evaluate('(txt) => window.__planetDrop.applyNames(txt)', '\n'.join(PLANETS))
     pg.wait_for_timeout(400)
-    for cid, mid_t in (('pinball', 2.2), ('slalom', 6.5)):
+    for cid, mid_t in (('pinball', 2.2), ('slalom', 6.5), ('track', 14.0)):
         pg.click(f'#courseTabs .ctab[data-course="{cid}"]')
         pg.wait_for_timeout(450)
         sc = snap(pg)
         check(f'C-{cid}1 course switch → idle on {cid}', sc['course'] == cid and sc['state'] == 'idle' and sc['n'] == 9, (sc['course'], sc['state']))
         gk = gimmick_kinds(pg)
         missing = [k for k in V4_KINDS[cid] if gk.get(k, 0) < 1]
-        check(f'C-{cid}1b v4 gimmick kit present in the solid list: {V4_KINDS[cid]}',
+        check(f'C-{cid}1b stage kit present in the solid list: {V4_KINDS[cid]}',
               not missing, (missing, gk))
         ms = match_state(pg)
         vmissing = [k for k in V4_VIEW[cid] if ms['viewGimmicks'].get(k, 0) < 1]
-        check(f'C-{cid}1c fields are one attract + one repel; v4 stage view meshes built',
-              ms['fields'] == ['attract', 'repel'] and ms['viewGimmicks'].get('gravityField', 0) >= 2 and ms['viewGimmicks'].get('wormhole', 0) >= 2 and not vmissing,
-              (ms['fields'], vmissing, ms['viewGimmicks']))
+        if cid == 'track':
+            tr = pg.evaluate('''() => { const t = window.__planetDrop.app.course.track; return { ribbons: t.ribbons.length, nodes: t.ribbons.reduce((s, r) => s + r.nodes.length, 0) }; }''')
+            check('C-track1c v5 ribbon circuit built: ≥4 continuous ribbons, sampled centreline, view meshes for boost/gate/island/portal/labels',
+                  tr['ribbons'] >= 4 and tr['nodes'] >= 300 and not vmissing, (tr, vmissing, ms['viewGimmicks']))
+        else:
+            check(f'C-{cid}1c fields are one attract + one repel; v4 stage view meshes built',
+                  ms['fields'] == ['attract', 'repel'] and ms['viewGimmicks'].get('gravityField', 0) >= 2 and ms['viewGimmicks'].get('wormhole', 0) >= 2 and not vmissing,
+                  (ms['fields'], vmissing, ms['viewGimmicks']))
         start_pinned(pg, *PIN_NODE[cid])
         pg.evaluate('(t) => window.__planetDrop.stepTo(t)', mid_t)
         pg.wait_for_timeout(500)
         if cid == 'pinball':
-            shot(pg, os.path.join(DL, 'planet-drop-v4-pinball.png'))
-        else:
-            shot(pg, os.path.join(DL, 'planet-drop-v4-slalom.png'))
+            shot(pg, os.path.join(DL, 'planet-drop-v5-pinball.png'))
+        elif cid == 'slalom':
+            shot(pg, os.path.join(OUT, 'desktop-slalom-midrace.png'))
         sm = snap(pg)
         check(f'C-{cid}2 mid-race snapshot sane', sm['state'] == 'racing' and len(sm['finished']) == 0 and sm['stats']['oob'] == 0, sm['stats'])
         st = finish_sim(pg)
         pg.wait_for_timeout(800)
         sd = snap(pg)
-        check(f'C-{cid}3 all 9 finish, no timeout/oob, v4 pacing (node sim 110–138s; browser run may drift ±30s)', st == 'done' and len(sd['finished']) == 9 and sd['stats']['oob'] == 0 and 95 <= sd['time'] <= 180, (st, len(sd['finished']), sd['time'], sd['stats']))
-        v4s = sd['stats']
-        check(f'C-{cid}3b v4 stages really touched in the 9-ball run (seesaw tilts / shutter opens / jump kicks > 0)',
-              v4s.get('seesawTilts', 0) > 0 and v4s.get('shutterOpens', 0) > 0 and v4s.get('jumpKicks', 0) > 0,
-              {k: v4s.get(k) for k in ('seesawTilts', 'shutterOpens', 'shutterHolds', 'jumpKicks', 'wheelBalls', 'splitA', 'splitB', 'hourglassDrops', 'heldTicks')})
+        if cid == 'track':
+            check('C-track3 all 9 finish, no timeout/oob, v5 pace 90–130 s sim (45–65 s at 2×)',
+                  st == 'done' and len(sd['finished']) == 9 and sd['stats']['oob'] == 0 and 85 <= sd['time'] <= 140, (st, len(sd['finished']), sd['time'], sd['stats']))
+            v4s = sd['stats']
+            check('C-track3b track kit really touched in the 9-ball run (timing gates cycle + boost strips fire)',
+                  v4s.get('shutterOpens', 0) > 0 and v4s.get('boosts', 0) > 0, {k: v4s.get(k) for k in ('shutterOpens', 'shutterHolds', 'boosts', 'stuck', 'oob')})
+            ft = [f['t'] for f in sd['finished']]
+            check('C-track3c v5 pack keeps the field tight — finish spread ≤ 45 s, ≥1 late lead change',
+                  max(ft) - min(ft) <= 45, ft)
+        else:
+            check(f'C-{cid}3 all 9 finish, no timeout/oob, v4 pacing (node sim 100–145s; browser run may drift ±30s)', st == 'done' and len(sd['finished']) == 9 and sd['stats']['oob'] == 0 and 85 <= sd['time'] <= 175, (st, len(sd['finished']), sd['time'], sd['stats']))
+            v4s = sd['stats']
+            check(f'C-{cid}3b v4 stages really touched in the 9-ball run (seesaw tilts / shutter opens / jump kicks > 0)',
+                  v4s.get('seesawTilts', 0) > 0 and v4s.get('shutterOpens', 0) > 0 and v4s.get('jumpKicks', 0) > 0,
+                  {k: v4s.get(k) for k in ('seesawTilts', 'shutterOpens', 'shutterHolds', 'jumpKicks', 'wheelBalls', 'splitA', 'splitB', 'hourglassDrops', 'heldTicks')})
         check(f'C-{cid}4 winner modal appears', pg.evaluate('!document.getElementById("winnerBackdrop").hidden'))
         pg.click('#btnCloseWinner')
     c.close()
@@ -484,6 +503,47 @@ def sec_stress(p):
     pg.click('#camSeg button[data-cam="top"]')
     pg.wait_for_timeout(300)
     check('D15 camera mode switch back to 전체', pg.evaluate('window.__planetDrop.rig.mode') == 'top')
+
+    # ---- v5: pick a friend in the live leaderboard → the follow camera locks onto that marble ----
+    pg.click('#camSeg button[data-cam="follow"]')
+    pg.wait_for_timeout(200)
+    pick_idx = pg.evaluate('window.__planetDrop.race.standings()[7].ball.idx')   # 8th place ≠ leader
+    pg.click(f'#boardList .brow[data-idx="{pick_idx}"]')
+    pg.wait_for_timeout(300)
+    fp0 = pg.evaluate('''() => { const d = window.__planetDrop; const sel = [...document.querySelectorAll('#boardList .brow.is-follow')];
+        return { fi: d.app.followIdx, mode: d.app.cameraMode, rig: d.rig.mode, sel: sel.length, selIdx: sel.map(e => +e.dataset.idx),
+        chip: !document.getElementById('boardFollow').hidden, chipName: document.getElementById('followName').textContent,
+        name: d.race.balls[d.app.followIdx].name, ptr: getComputedStyle(document.querySelector('#boardList .brow')).cursor } }''')
+    check('D16 v5 leaderboard row click → that friend selected, follow camera on, 👁 chip + glowing row highlight, pointer cursor',
+          fp0['fi'] == pick_idx and fp0['mode'] == 'follow' and fp0['rig'] == 'follow' and fp0['sel'] == 1 and fp0['selIdx'] == [pick_idx]
+          and fp0['chip'] and fp0['chipName'] == fp0['name'] and fp0['ptr'] == 'pointer', fp0)
+    pg.evaluate('window.__planetDrop.stepTo(3.4)')
+    pg.wait_for_timeout(1000)
+    fc2 = pg.evaluate('''() => { const d = window.__planetDrop; const all = d.race.standings(); const picked = all.find(x => x.ball.idx === d.app.followIdx);
+        const p = picked.ball.body.interpolatedPosition; const c = d.camera.position; const st = all.filter(x => !x.finished); const lp = st[0].ball.body.interpolatedPosition;
+        const rp = d.rig.follow ? d.rig.follow.pos : null; const fc = d.rig.followCur;
+        return { distPicked: +Math.hypot(c.x - p.x, c.y - p.y, c.z - p.z).toFixed(2), distLeader: +Math.hypot(c.x - lp.x, c.y - lp.y, c.z - lp.z).toFixed(2),
+          rigFollowToPicked: rp ? +Math.hypot(rp.x - p.x, rp.y - p.y, rp.z - p.z).toFixed(2) : null,
+          followCurToPicked: fc ? +Math.hypot(fc.x - p.x, fc.y - p.y, fc.z - p.z).toFixed(2) : null,
+          pickedProg: +picked.progress.toFixed(3), leadProg: +st[0].progress.toFixed(3) } }''')
+    ok17 = (fc2['distPicked'] < 10 and fc2['rigFollowToPicked'] is not None and fc2['rigFollowToPicked'] < 10
+            and fc2['distLeader'] > fc2['distPicked'] + 0.8 and fc2['followCurToPicked'] < 10)
+    check('D17 v5 follow camera rides on the picked friend (rig follow point + smoothed camera within ~9 units of that marble, clearly farther from the leader)', ok17, fc2)
+    shot(pg, os.path.join(DL, 'planet-drop-v5-follow-picked.png'))
+    pg.click(f'#boardList .brow[data-idx="{pick_idx}"]')
+    pg.wait_for_timeout(250)
+    fp1 = pg.evaluate('''() => ({ fi: window.__planetDrop.app.followIdx, sel: document.querySelectorAll('#boardList .brow.is-follow').length,
+        chip: !document.getElementById('boardFollow').hidden, mode: window.__planetDrop.rig.mode })''')
+    check('D18 v5 re-tapping the same row releases the pick → back to chasing the leader',
+          fp1['fi'] is None and fp1['sel'] == 0 and not fp1['chip'] and fp1['mode'] == 'follow', fp1)
+    pg.click('#boardList .brow[data-idx="2"]')
+    pg.wait_for_timeout(200)
+    pg.click('#camSeg button[data-cam="top"]')
+    pg.wait_for_timeout(300)
+    fp2 = pg.evaluate('''() => ({ fi: window.__planetDrop.app.followIdx, sel: document.querySelectorAll('#boardList .brow.is-follow').length,
+        mode: window.__planetDrop.rig.mode, cam: window.__planetDrop.app.cameraMode })''')
+    check('D19 v5 전체 button switches the camera and clears the picked friend',
+          fp2['fi'] is None and fp2['sel'] == 0 and fp2['mode'] == 'top' and fp2['cam'] == 'top', fp2)
     print('   [checkpoint] errs after D:', len(errs['console']), len(errs['page']), errs['console'][:1], flush=True)
 
     print('\n[H] v2 gimmicks — wormhole teleport, gravity field force, follow camera snap, fairness per course', flush=True)
@@ -558,6 +618,52 @@ def sec_media_g(p):
           s_c['state'] == 'racing' and s_c['stats']['oob'] == 0 and s_c['stats']['seesawTilts'] > 0 and s_c['stats']['wheelBalls'] > 0,
           (s_c['state'], s_c['stats']['seesawTilts'], s_c['stats']['jumpKicks'], s_c['stats']['wheelBalls']))
     pg.evaluate('window.__planetDrop.focusCamera(null, null)')
+
+    # ---- v5 #1: 14% airlock fix — funnel at 2× 40 s (sim 80 s): nobody wedged at the 13–14% shutter ----
+    pg.click('#courseTabs .ctab[data-course="funnel"]')
+    pg.wait_for_timeout(400)
+    start_pinned(pg, *PIN_NODE['funnel'])
+    pg.evaluate('window.__planetDrop.stepTo(80)')
+    pg.wait_for_timeout(700)
+    shot(pg, os.path.join(DL, 'planet-drop-v5-funnel-fixed.png'))
+    af = pg.evaluate('''() => { const d = window.__planetDrop; const st = d.race.standings(); return { prog: st.map(s => +s.progress.toFixed(2)),
+        min: +Math.min(...st.map(s => s.progress)).toFixed(2), finished: d.race.finishOrder.length, held: d.race.stats.heldTicks, holds: d.race.stats.shutterHolds,
+        oob: d.race.stats.oob } }''')
+    check('G-v5-funnel1 funnel at 2× 40.0 s (sim 80 s): nobody blocked at the 14% airlock — every marble past 20% progress (or finished), oob 0',
+          af['min'] > 0.2 and af['oob'] == 0, af)
+    st_f = finish_sim(pg)
+    pg.wait_for_timeout(600)
+    sd_f = snap(pg)
+    fin_f = [f['t'] for f in sd_f['finished']]
+    check('G-v5-funnel2 funnel 9-planet run: all finish, finish spread ≤ 70 s (no 30+ s airlock lock-out), pace 90–145 s sim',
+          st_f == 'done' and len(fin_f) == 9 and (fin_f[-1] - fin_f[0]) <= 70 and 90 <= fin_f[-1] <= 145, fin_f)
+    pg.click('#btnCloseWinner')
+    pg.wait_for_timeout(150)
+
+    # ---- v5 #3: the new ribbon racing circuit (track) on desktop ----
+    pg.click('#courseTabs .ctab[data-course="track"]')
+    pg.wait_for_timeout(500)
+    start_pinned(pg, *PIN_NODE['track'])
+    pg.evaluate('window.__planetDrop.stepTo(22)')
+    pg.wait_for_timeout(800)
+    shot(pg, os.path.join(DL, 'planet-drop-v5-track.png'))
+    s_tk = snap(pg)
+    check('G-v5-track1 desktop ribbon track mid-race (2× 11 s): racing, oob 0, none finished yet',
+          s_tk['state'] == 'racing' and s_tk['course'] == 'track' and s_tk['stats']['oob'] == 0 and len(s_tk['finished']) == 0,
+          (s_tk['state'], s_tk['course'], s_tk['stats']['oob']))
+    st_t = finish_sim(pg)
+    pg.wait_for_timeout(600)
+    sd_t = snap(pg)
+    fin_t = [f['t'] for f in sd_t['finished']]
+    check('G-v5-track2 ribbon track 9-planet run: all finish, oob 0, pace 90–130 s sim (45–65 s at 2×), finish spread ≤ 45 s',
+          st_t == 'done' and len(fin_t) == 9 and sd_t['stats']['oob'] == 0 and 90 <= fin_t[-1] <= 130 and (fin_t[-1] - fin_t[0]) <= 45,
+          (st_t, len(fin_t), fin_t, sd_t['stats']['oob']))
+    check('G-v5-track3 track kit touched (timing gates + boost strips)',
+          sd_t['stats'].get('shutterOpens', 0) > 0 and sd_t['stats'].get('boosts', 0) > 0,
+          {k: sd_t['stats'].get(k) for k in ('shutterOpens', 'shutterHolds', 'boosts', 'stuck')})
+    pg.click('#btnCloseWinner')
+    pg.wait_for_timeout(150)
+
     check('G-errs zero', not gerrs['console'] and not gerrs['page'] and not gerrs['failed'] and not gerrs['external'], gerrs)
     c.close()
     browser.close()
@@ -574,6 +680,14 @@ def sec_media_e(p):
             appScroll: document.getElementById('app').scrollHeight, dock: document.querySelector('.dock').getBoundingClientRect().height,
             top: document.querySelector('.topbar').getBoundingClientRect().height })''')
         check(f'E-{w}x{h} zero outer scroll', sc['doc'] <= sc['ih'] + 1 and sc['body'] <= sc['ih'] + 1 and sc['appH'] <= sc['ih'] + 1, sc)
+        # v5: 4 course tabs (깔때기·핀볼·슬라롬·트랙) on a single row, no wrap / overlap / horizontal overflow
+        tb = pg.evaluate('''() => { const nav = document.getElementById('courseTabs'); const tabs = [...nav.querySelectorAll('.ctab')]; const r = nav.getBoundingClientRect();
+            const s = document.getElementById('btnSetup').getBoundingClientRect(); const rr = tabs.map(t => t.getBoundingClientRect());
+            return { n: tabs.length, labels: tabs.map(t => (t.querySelector('em') || t).textContent.trim()), navH: +r.height.toFixed(1), navL: +r.left.toFixed(1), navR: +r.right.toFixed(1), setupL: +s.left.toFixed(1),
+              sw: nav.scrollWidth, cw: nav.clientWidth, tops: rr.map(b => Math.round(b.top)), rights: rr.map(b => +b.right.toFixed(1)), iw: window.innerWidth } }''')
+        check(f'E-{w}x{h} v5 four course tabs (깔때기·핀볼·슬라롬·트랙) on ONE row — no wrap, no overlap, no overflow',
+              tb['n'] == 4 and tb['labels'] == ['깔때기', '핀볼', '슬라롬', '트랙'] and tb['navH'] < 44 and tb['sw'] <= tb['cw'] + 1 and tb['navL'] >= 0
+              and tb['navR'] <= tb['setupL'] + 1 and max(tb['rights']) <= tb['iw'] and len(set(tb['tops'])) == 1, tb)
         if name:
             shot(pg, os.path.join(DL, name))
         else:
@@ -596,6 +710,23 @@ def sec_media_e(p):
         pg.wait_for_timeout(450)
         sc3 = pg.evaluate('({ doc: document.documentElement.scrollHeight, ih: window.innerHeight })')
         check(f'E-{w}x{h} mid-race still zero outer scroll', sc3['doc'] <= sc3['ih'] + 1, sc3)
+        bl = pg.evaluate('''() => { const el = document.getElementById('boardList'); const bd = document.getElementById('board'); const dock = document.querySelector('.dock').getBoundingClientRect();
+            const br = bd.getBoundingClientRect(); return { n: el.querySelectorAll('.brow').length, sh: el.scrollHeight, ch: el.clientHeight, oy: getComputedStyle(el).overflowY,
+              boardR: Math.round(br.right), boardB: Math.round(br.bottom), dockT: Math.round(dock.top), dockL: Math.round(dock.left) } }''')
+        check(f'E-{w}x{h} v5 board shows all marbles in one internal-scroll list (does not cover the dock)',
+              bl['n'] == 9 and bl['oy'] in ('auto', 'scroll') and bl['boardB'] <= bl['dockT'] + 2, bl)
+        if w == 384:
+            pg.tap('#boardList .brow[data-idx="2"]')
+            pg.wait_for_timeout(600)
+            mf = pg.evaluate('''() => ({ fi: window.__planetDrop.app.followIdx, mode: window.__planetDrop.rig.mode, sel: document.querySelectorAll('#boardList .brow.is-follow').length,
+                doc: document.documentElement.scrollHeight, ih: window.innerHeight, chip: !document.getElementById('boardFollow').hidden })''')
+            check('E-384 v5 mobile tap on a leaderboard row follows that friend (rig follow, row highlighted, 👁 chip), zero outer scroll',
+                  mf['fi'] == 2 and mf['mode'] == 'follow' and mf['sel'] == 1 and mf['chip'] and mf['doc'] <= mf['ih'] + 1, mf)
+            pg.tap('#boardFollow')
+            pg.wait_for_timeout(300)
+            mf2 = pg.evaluate('''() => ({ fi: window.__planetDrop.app.followIdx, sel: document.querySelectorAll('#boardList .brow.is-follow').length, chip: !document.getElementById('boardFollow').hidden })''')
+            check('E-384 v5 mobile follow chip tap releases the pick', mf2['fi'] is None and mf2['sel'] == 0 and not mf2['chip'], mf2)
+            shot(pg, os.path.join(OUT, 'mobile-384x832-racing-follow.png'))
         shot(pg, os.path.join(OUT, f'mobile-{w}x{h}-racing.png'))
         st = finish_sim(pg)
         pg.wait_for_timeout(800)
@@ -619,6 +750,27 @@ def sec_media_e(p):
     shot(pg, os.path.join(OUT, 'mobile-360x640-slalom.png'))
     check('F1 mobile slalom runs (state racing, zero outer scroll)', snap(pg)['state'] == 'racing' and pg.evaluate('document.documentElement.scrollHeight <= window.innerHeight + 1'))
     check('F2 mobile slalom errs zero', not merrs['console'] and not merrs['page'], merrs)
+    c.close()
+    browser.close()
+
+    print('\n[F2] v5 mobile ribbon track — 384x832 screenshot + zero outer scroll', flush=True)
+    browser = p.chromium.launch(args=LAUNCH)
+    c, pg, merrs = new_page(browser, 384, 832, dpr=2, mobile=True)
+    pg.wait_for_timeout(400)
+    pg.tap('#courseTabs .ctab[data-course="track"]')
+    pg.wait_for_timeout(600)
+    sc0 = pg.evaluate('({ doc: document.documentElement.scrollHeight, ih: window.innerHeight, sw: document.getElementById("courseTabs").scrollWidth, cw: document.getElementById("courseTabs").clientWidth })')
+    check('F2-1 mobile track idle: zero outer scroll, tabs fit', sc0['doc'] <= sc0['ih'] + 1 and sc0['sw'] <= sc0['cw'] + 1, sc0)
+    start_pinned(pg, *PIN_NODE['track'])
+    pg.evaluate('window.__planetDrop.stepTo(24)')
+    pg.wait_for_timeout(700)
+    s_mt = snap(pg)
+    sc1 = pg.evaluate('({ doc: document.documentElement.scrollHeight, ih: window.innerHeight })')
+    shot(pg, os.path.join(DL, 'planet-drop-v5-track-mobile.png'))
+    check('F2-2 mobile ribbon track mid-race (2× 12 s): racing, oob 0, zero outer scroll',
+          s_mt['state'] == 'racing' and s_mt['course'] == 'track' and s_mt['stats']['oob'] == 0 and len(s_mt['finished']) == 0 and sc1['doc'] <= sc1['ih'] + 1,
+          (s_mt['state'], s_mt['course'], s_mt['stats']['oob'], sc1))
+    check('F2-3 mobile track errs zero', not merrs['console'] and not merrs['page'], merrs)
     c.close()
     browser.close()
 

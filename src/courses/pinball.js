@@ -439,8 +439,8 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
     base: W(0, GATE_V, 0), frameQuat: Qb,
     half: [N2.gap / 2 + 0.06, 0.1, 0.62],
     closedLocal: [0, 0, 0.62], liftLocal: [0, 0, 1], liftDist: 1.35,
-    closedDwell: 4.4 + lrng() * 1.2, openDwell: 1.0 + lrng() * 0.3,
-    initialDwell: 3.8 + lrng() * 1.2, speed: 1.35,
+    closedDwell: 3.4 + lrng() * 1.0, openDwell: 1.1 + lrng() * 0.3,
+    initialDwell: 2.4 + lrng() * 1.0, speed: 1.6,
     behindLocal: [0, 1, 0], queueLen: 1.45, queueNear: 0.14,
   });
   // (b) ring bumpers at the Zone A / Zone C exits (marbles bounce off or thread around them)
@@ -456,7 +456,7 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
   for (const [pu, pv] of [[-1.85, 10.1], [1.85, 10.1], [-1.85, 24.02], [1.85, 24.02]]) {
     const jp = W(pu, pv, 0.03);
     jumpPad(gHost, {
-      pos: jp, normal: N, tangent: U, radius: 0.72, up: 1.9 + lrng() * 0.3, side: (lrng() < 0.5 ? -1 : 1) * (1.05 + lrng() * 0.3), cd: 0.9,
+      pos: jp, normal: N, tangent: U, radius: 0.72, up: 1.6 + lrng() * 0.3, side: (lrng() < 0.5 ? -1 : 1) * (0.9 + lrng() * 0.3), cd: 0.9,
       color: STAGE_THEME.jump.color, glow: STAGE_THEME.jump.glow, seed: lrng(),
     });
   }
@@ -600,6 +600,7 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
     gravity: GRAV,
     maxTime: 260,
     maxSpeed: 14,
+    watchdogTeleport: true, watchdogSec: 9,   // v5: a marble resting on a plank is rescued to the track
     bounds: { min: [-4.9, BOWL_THROAT_Y - 1.8, -3.6], max: [4.9, 4.0, BOWL_CZ + BOWL_R + 0.6] },
     center: [0, (0.4 + BOWL_THROAT_Y) / 2, V[2] * MID_V],
     view: { fitW: 9.8, fitH: (0.9 - BOWL_THROAT_Y) + 0.8, center: [0, (0.4 + BOWL_THROAT_Y) / 2, V[2] * MID_V], tilt: BETA },
@@ -687,6 +688,8 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
       const v = ball.body.velocity;
       const rng = race.rng || Math.random;
       ball.body.angularVelocity.set(0, 0, 0);
+      // v5: position resets only after ~3 s of continuous stillness; everything else is a push.
+      const desperate = (ball.still || 0) >= 3.0 || (ball.trap || 0) >= 4.0;
       if (inBowl(p)) {
         const dx = p.x - BOWL_CX, dz = p.z - BOWL_CZ;
         const r = Math.hypot(dx, dz) || 1;
@@ -694,7 +697,7 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
         v.x += tx * 1.1 - (dx / r) * (2.3 + attempt * 0.7);
         v.z += tz * 1.1 - (dz / r) * (2.3 + attempt * 0.7);
         v.y -= 1.2;
-        if (attempt >= 3) { p.x *= 0.8; p.z = BOWL_CZ + dz * 0.8; v.y -= 1.4; }
+        if (desperate && attempt >= 3) { p.x *= 0.8; p.z = BOWL_CZ + dz * 0.8; v.y -= 1.4; }
         return;
       }
       const [u, vv] = toUV(p);
@@ -704,7 +707,7 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
         const push = 2.2 + attempt * 0.8;
         const side = p.z > ZC + 0.05 ? -1 : p.z < ZC - 0.05 ? 1 : (rng() < 0.5 ? -1 : 1);
         v.x += T.lx[0] * push; v.y += T.lx[1] * push - 0.6; v.z += side * (1.8 + attempt * 0.5);
-        if (attempt >= 3) {
+        if (desperate && attempt >= 3) {
           p.set(T.cx + T.lx[0] * 0.4, T.cy + 0.35, ZC + side * 0.6);
           v.set(T.lx[0] * 1.8, T.lx[1] * 1.8, 0);
         }
@@ -715,7 +718,7 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
       v.x += V[0] * push + U[0] * side;
       v.y += V[1] * push;
       v.z += V[2] * push;
-      if (attempt >= 4) {
+      if (desperate && attempt >= 4) {
         // deep rescue: the marble is wedged in a pocket (splitter notch + boost pad) — drop it
         // at the mouth of the next funnel neck so it rejoins the regular flow
         const nk = [N1, N2, N3, N4].find((n) => n.v0 > vv + 0.5);
@@ -725,7 +728,7 @@ export function buildPinballCourse({ layoutSeed = 0 } = {}) {
         v.set(V[0] * 1.6, V[1] * 1.6, V[2] * 1.6);
         return;
       }
-      if (attempt >= 3) {
+      if (desperate && attempt >= 3) {
         const nu = clamp(u * 0.6, -(HALF_U - 0.5), HALF_U - 0.5);
         const nv = clamp(vv + 0.6, 0.9, V_END - 0.5);
         const q = W(nu, nv, 0.45);

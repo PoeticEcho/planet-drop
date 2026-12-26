@@ -27,7 +27,7 @@ const flagged = (n) => argv.includes(`--${n}`);
 const positional = argv.filter((a) => !a.startsWith('--'));
 const verbose = flagged('v');
 
-const courses = (opt('courses', positional[0] || 'funnel,pinball,slalom')).split(',');
+const courses = (opt('courses', positional[0] || 'funnel,pinball,slalom,track')).split(',');
 const counts = (opt('counts', positional[1] || '9,15,30,100')).split(',').map(Number);
 const layouts = (opt('layouts', '101,202,303')).split(',').map(Number);
 const runSeedBase = Number(opt('runseed', '7'));
@@ -37,8 +37,11 @@ const REQUIRED_GIMMICKS = {
   funnel: ['gravityField', 'wormhole', 'sweeper', 'bumperDisc', 'seesaw', 'shutterGate', 'paddleWheel', 'jumpPad', 'ringBumper'],
   pinball: ['gravityField', 'wormhole', 'bladeSpinner', 'sweeper', 'bumperDisc', 'seesaw', 'shutterGate', 'jumpPad', 'ringBumper'],
   slalom: ['gravityField', 'wormhole', 'bladeSpinner', 'sweeper', 'bumperDisc', 'seesaw', 'shutterGate', 'jumpPad'],
+  track: ['boostStrip', 'shutterGate', 'stageLabel', 'island', 'bumper'],
 };
-const PACE_MIN = 110, PACE_MAX = 138;   // v4 band (sim seconds; 2× real = 55–69 s)
+// v5 pacing bands (sim seconds; 2× real = sim/2). funnel/pinball/slalom stay ~1 minute races,
+// the new ribbon track targets 45–65 s real (90–130 s sim).
+const PACE = { funnel: [90, 145], pinball: [90, 145], slalom: [90, 145], track: [90, 130] };
 let failed = 0;
 const results = [];
 const notes = [];
@@ -88,8 +91,18 @@ function probeCourse(cid) {
     if (!ok) fail(`[${cid}] ball physics differs across marbles (fairness)`);
     else notes.push(`[${cid}] fairness: 9/9 balls identical (sphere r=${BALL_R}, mass 1, same material, damping 0.01/0.25)`);
   }
+  // (a2) v5 ribbon track probe: sampled ribbons present (continuous deck per route)
+  const probeCourseDef = buildCourse(cid, { layoutSeed: 909 });
+  if (cid === 'track') {
+    const ribs = probeCourseDef.track && probeCourseDef.track.ribbons ? probeCourseDef.track.ribbons : [];
+    const totalNodes = ribs.reduce((s, r) => s + r.nodes.length, 0);
+    if (ribs.length < 4 || totalNodes < 300) fail(`[track] ribbon track geometry missing (ribbons=${ribs.length}, nodes=${totalNodes})`);
+    else notes.push(`[track] ribbon circuit: ${ribs.length} ribbons / ${totalNodes} centreline samples, ${probeCourseDef.solids.length} solids`);
+  }
+  const hasFields = (probeCourseDef.gravityFields || []).length >= 2;
+  const hasWorms = (probeCourseDef.wormholes || []).length >= 1;
   // (b) gravity field never traps: park a ball at each field centre with zero velocity; it must escape
-  {
+  if (hasFields) {
     for (let fi = 0; fi < 2; fi++) {
       const race = new Race();
       const course = buildCourse(cid, { layoutSeed: 909 });
@@ -117,7 +130,7 @@ function probeCourse(cid) {
     }
   }
   // (c) wormhole trigger + cooldown: ball placed at the entry teleports once, then cooldown blocks an instant re-teleport
-  {
+  if (hasWorms) {
     const race = new Race();
     const course = buildCourse(cid, { layoutSeed: 909 });
     race.loadCourse(course, parts1, { spawnSeed: 1 });
@@ -175,10 +188,16 @@ for (const cid of courses) {
     const fp = layoutFingerprint(course0);
     if (fingerprints.has(cid + ':' + fp)) fail(`[${cid}] L=${ls} layout fingerprint identical to another layoutSeed`);
     fingerprints.add(cid + ':' + fp);
-    if (kinds.wormhole < 2) fail(`[${cid}] L=${ls} wormhole pair missing`);
-    if ((course0.gravityFields || []).length < 2) fail(`[${cid}] L=${ls} needs 2 gravity fields`);
-    const modes = course0.gravityFields.map((f) => f.mode).sort().join('+');
-    if (modes !== 'attract+repel') fail(`[${cid}] L=${ls} gravity fields should be one attract + one repel (got ${modes})`);
+    if (cid !== 'track') {
+      if (kinds.wormhole < 2) fail(`[${cid}] L=${ls} wormhole pair missing`);
+      if ((course0.gravityFields || []).length < 2) fail(`[${cid}] L=${ls} needs 2 gravity fields`);
+      const modes = course0.gravityFields.map((f) => f.mode).sort().join('+');
+      if (modes !== 'attract+repel') fail(`[${cid}] L=${ls} gravity fields should be one attract + one repel (got ${modes})`);
+    } else {
+      if ((course0.solids.filter((s) => s.style?.kind === 'boostStrip')).length < 4) fail(`[track] L=${ls} needs ≥4 boost strips`);
+      if ((course0.solids.filter((s) => s.style?.kind === 'shutterGate')).length < 2) fail(`[track] L=${ls} needs 2 timing gates`);
+    }
+    const [PACE_MIN, PACE_MAX] = PACE[cid] || [100, 145];
 
     for (const n of counts) {
       const race = new Race();
@@ -188,30 +207,53 @@ for (const cid of courses) {
       race.start(runSeedBase + ls);
       const t0 = Date.now();
       let guard = 0;
-      while (race.state === 'racing' && guard++ < 4000) race.advance(0.1, 1);
+      // v5 inversion telemetry (sampled every 0.25 s of sim time): the leader (best unfinished marble)
+      // must hold for ≥ 0.5 s to count as a lead change → we count the changes that happen after the
+      // race's halfway point (50 % of the winner's finish time).
+      let leadNum = null, pendNum = null, pendSince = 0, nextSample = 0.25;
+      const leadChanges = [];
+      while (race.state === 'racing' && guard++ < 4000) {
+        race.advance(0.1, 1);
+        while (race.time >= nextSample) {
+          nextSample += 0.25;
+          const st = race.standings().filter((x) => !x.finished);
+          if (st.length > 1) {
+            const num = st[0].ball.num;
+            if (num === leadNum) pendNum = null;
+            else if (num === pendNum) {
+              if (race.time - pendSince >= 0.5) { leadChanges.push(+pendSince.toFixed(1)); leadNum = num; pendNum = null; }
+            } else { pendNum = num; pendSince = race.time; }
+          }
+        }
+      }
       const ms = Date.now() - t0;
       const order = race.finishOrder;
       const times = order.map((b) => +b.finishTime.toFixed(2));
       const s = race.stats;
       const timeout = !!(race.result && race.result.timeout);
       const oobLimit = n >= 100 ? 3 : n >= 30 ? 1 : 0;  // 9–15 balls: 0, 30 balls: ≤1, 100 balls: ≤3 (auto-rescued)
-      // v4 pacing band: 9-planet run must finish (last finisher) in 110–138 s of sim time
+      const firstT = times[0] ?? 0;
+      const lateChanges = leadChanges.filter((t) => t >= firstT * 0.5);
       const paceOk = n !== 9 || (times[times.length - 1] >= PACE_MIN && times[times.length - 1] <= PACE_MAX);
-      // v4: the new stages must actually interact with the marbles in every 9-ball run
-      const v4Touched = n !== 9 || (s.seesawTilts > 0 && s.shutterOpens > 0 && s.jumpKicks > 0);
+      // v5: the stage kits must actually interact with the marbles in every 9-ball run
+      const v4Touched = n !== 9 || (cid === 'track'
+        ? (s.shutterOpens > 0 && s.boosts > 0)
+        : (s.seesawTilts > 0 && s.shutterOpens > 0 && s.jumpKicks > 0));
       const ok = race.state === 'done' && order.length === n && !timeout && s.oob <= oobLimit && s.maxWormPerBall <= 3 && paceOk && v4Touched;
-      if (!paceOk) console.log(`   FAIL [${cid}] L=${ls} 9-ball last finisher ${times[times.length - 1]}s outside v4 band ${PACE_MIN}–${PACE_MAX}s (2× real ${(times[times.length - 1] / 2).toFixed(1)}s)`);
-      if (!v4Touched) console.log(`   FAIL [${cid}] L=${ls} v4 stage not touched in 9-ball run: tilt=${s.seesawTilts} gates=${s.shutterOpens} jumps=${s.jumpKicks}`);
+      if (!paceOk) console.log(`   FAIL [${cid}] L=${ls} 9-ball last finisher ${times[times.length - 1]}s outside pace band ${PACE_MIN}–${PACE_MAX}s (2× real ${(times[times.length - 1] / 2).toFixed(1)}s)`);
+      if (!v4Touched) console.log(`   FAIL [${cid}] L=${ls} stage kit not touched in 9-ball run: tilt=${s.seesawTilts} gates=${s.shutterOpens} jumps=${s.jumpKicks} boosts=${s.boosts}`);
       if (!ok) failed++;
-      results.push({ cid, ls, n, ok, time: +race.time.toFixed(1), fin: order.length, oob: s.oob, stuck: s.stuck, tele: s.teleports, fields: s.fieldTouches, maxDwell: +s.maxFieldDwell.toFixed(2), maxWorm: s.maxWormPerBall, first: times[0], last: times[times.length - 1], fp, v4: { tilt: s.seesawTilts, gates: s.shutterOpens, jumps: s.jumpKicks, wheel: s.wheelBalls, splitA: s.splitA, splitB: s.splitB, hg: s.hourglassDrops }, kinds: { g: kinds.gravityField, w: kinds.wormhole, b: kinds.bladeSpinner, s: kinds.sweeper, d: kinds.bumperDisc, ss: kinds.seesaw, sg: kinds.shutterGate, jp: kinds.jumpPad, rb: kinds.ringBumper, pw: kinds.paddleWheel } });
+      results.push({ cid, ls, n, ok, time: +race.time.toFixed(1), fin: order.length, oob: s.oob, stuck: s.stuck, tele: s.teleports, fields: s.fieldTouches, maxDwell: +s.maxFieldDwell.toFixed(2), maxWorm: s.maxWormPerBall, first: times[0], last: times[times.length - 1], fp, lead: leadChanges.length, lateLead: lateChanges.length, lateTimes: lateChanges,
+        v4: { tilt: s.seesawTilts, gates: s.shutterOpens, jumps: s.jumpKicks, wheel: s.wheelBalls, splitA: s.splitA, splitB: s.splitB, hg: s.hourglassDrops, boosts: s.boosts }, kinds: { g: kinds.gravityField, w: kinds.wormhole, b: kinds.bladeSpinner, s: kinds.sweeper, d: kinds.bumperDisc, ss: kinds.seesaw, sg: kinds.shutterGate, jp: kinds.jumpPad, rb: kinds.ringBumper, pw: kinds.paddleWheel, bs: kinds.boostStrip } });
       console.log(
         `${ok ? 'OK ' : 'FAIL'} ${cid.padEnd(7)} n=${String(n).padEnd(3)} L=${ls} ` +
         `t=${race.time.toFixed(1)}s fin=${order.length}/${n} stuck=${s.stuck} oob=${s.oob} ` +
         `tele=${s.teleports} wormMax=${s.maxWormPerBall} fieldHits=${s.fieldTouches} dwellMax=${s.maxFieldDwell.toFixed(1)} ` +
         `maxV=${s.maxSpeed.toFixed(1)} wall=${ms}ms first=${times[0] ?? '-'} last=${times[times.length - 1] ?? '-'} fp=${fp} ` +
-        `v4[tilt=${s.seesawTilts} gate=${s.shutterOpens} jump=${s.jumpKicks} wheel=${s.wheelBalls}]`
+        `v4[tilt=${s.seesawTilts} gate=${s.shutterOpens} jump=${s.jumpKicks} wheel=${s.wheelBalls} boost=${s.boosts}]` +
+        (n === 9 ? ` lead[changes=${leadChanges.length} late(≥${(firstT * 0.5).toFixed(1)}s)=${lateChanges.length}]` : '')
       );
-      if (n === 9) console.log(`      → v4 pace: sim ${times[times.length - 1]}s · 2× real ${(times[times.length - 1] / 2).toFixed(1)}s · 4× real ${(times[times.length - 1] / 4).toFixed(1)}s`);
+      if (n === 9) console.log(`      → v5 pace: sim ${times[times.length - 1]}s · 2× real ${(times[times.length - 1] / 2).toFixed(1)}s · 4× real ${(times[times.length - 1] / 4).toFixed(1)}s | inversion: ${lateChanges.length} late lead changes at [${lateChanges.join(', ')}]`);
       if (verbose) {
         console.log('   order:', order.map((b) => `${b.num}:${b.name}@${b.finishTime.toFixed(1)}`).join(' '));
       }
@@ -221,6 +263,19 @@ for (const cid of courses) {
 
 console.log('\n---- checks ----');
 for (const nt of notes) console.log('  · ' + nt);
+// v5 inversion report (9-planet runs): how often does the lead change hands after the halfway point?
+console.log('\n---- inversion report (n=9, late lead changes after 50% of the winner\'s finish time) ----');
+const invSummary = [];
+for (const cid of courses) {
+  const rows = results.filter((r) => r.cid === cid && r.n === 9);
+  if (!rows.length) continue;
+  const late = rows.map((r) => r.lateLead);
+  const mean = late.reduce((a, b) => a + b, 0) / late.length;
+  const rate1 = late.filter((x) => x >= 1).length / late.length;
+  const rate3 = late.filter((x) => x >= 3).length / late.length;
+  invSummary.push({ cid, runs: rows.length, mean: +mean.toFixed(1), min: Math.min(...late), max: Math.max(...late), rate1: +rate1.toFixed(2), rate3: +rate3.toFixed(2) });
+  console.log(`  ${cid.padEnd(7)} runs=${rows.length}  late lead changes: mean ${mean.toFixed(1)} (min ${Math.min(...late)}, max ${Math.max(...late)})  ≥1: ${(rate1 * 100).toFixed(0)}%  ≥3: ${(rate3 * 100).toFixed(0)}%   [${late.join(', ')}]`);
+}
 console.log(`\nlayouts distinct fingerprints: ${fingerprints.size} / ${courses.length * layouts.length}`);
 console.log(failed ? `\n${failed} case(s) FAILED` : `\nall ${results.filter((r) => r.ok).length} cases finished — 0 timeouts, 0 traps`);
 process.exit(failed ? 1 : 0);

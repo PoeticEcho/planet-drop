@@ -184,7 +184,11 @@ export class CameraRig {
         this.followCur.copy(f.pos); this.followTargetCur.copy(f.target);
         this.followInit = true;
       } else {
-        const k = 1 - Math.exp(-4.2 * dt);
+        // v5: smooth damped follow — normal tracking eases in (~0.18 s), while a big jump (wormhole)
+        // glides across quickly instead of a hard cut
+        const jump = this.followCur.distanceTo(f.pos);
+        const rate = jump > 8 ? 7.5 : 5.0;
+        const k = 1 - Math.exp(-rate * dt);
         this.followCur.lerp(f.pos, k);
         this.followTargetCur.lerp(f.target, k);
       }

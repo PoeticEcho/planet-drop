@@ -67,9 +67,12 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     base: airC, frameQuat: airQ,
     half: [0.13, 0.78, AIR_Z + 0.06],
     closedLocal: [-airLen / 2 + gateD, 0.12 + 0.78 - 0.04, 0],
-    liftLocal: [0, 1, 0], liftDist: 1.4,
-    closedDwell: 17.0 + lrng() * 2.0, openDwell: 0.9 + lrng() * 0.3,
-    initialDwell: 56.0 + lrng() * 3.0, speed: 1.35, behindLocal: [-1, 0, 0], queueLen: 6.2,
+    liftLocal: [0, 1, 0], liftDist: 1.25,
+    // v5: no long opening hold — a short rhythmic airlock (≈4.5–6 s full cycle) that lets a small
+    // burst through every beat, so the whole pack flows down together and keeps swapping places.
+    closedDwell: 2.3 + lrng() * 1.2, openDwell: 1.15 + lrng() * 0.45,
+    initialDwell: 0.9 + lrng() * 0.5, speed: 1.85, behindLocal: [-1, 0, 0], queueLen: 5.2,
+    color: STAGE_THEME.shutter.color, glow: STAGE_THEME.shutter.glow,
   });
 
   // ================================================================ 3) 갈림길 듀얼 루트 (tent splitter + two lanes)
@@ -168,8 +171,10 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
   {
     const zHalf = 3.25;   // spans the whole lane width (+ margin) so fast lane exits land on the connector
     const defs = [
-      { xh: -3.2, yh: -0.95, xl: 2.2, yl: -2.15, color: '#5ee7ff' },
-      { xh: 2.8, yh: -2.35, xl: -3.0, yl: -3.55, color: '#ff5fd2' },
+      // v5: both Z ramps sit 0.65 lower than v4 so the lane deck above leaves ≥0.74 clearance
+      // (ball ⌀0.6) over the whole first ramp — no more wedge under the lane lip at the junction.
+      { xh: -3.2, yh: -1.60, xl: 0.8, yl: -2.47, color: '#5ee7ff' },
+      { xh: 2.8, yh: -3.00, xl: -3.0, yl: -4.20, color: '#ff5fd2' },
     ];
     for (let k = 0; k < defs.length; k++) {
       const df = defs[k];
@@ -182,7 +187,9 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       const lx = [dir > 0 ? Math.cos(ang) : -Math.cos(ang), -Math.sin(ang), 0];
       const nv = [-Math.sin(theta), Math.cos(theta), 0];
       addBox(host, [len / 2, 0.12, zHalf], [cx, cy, 0], q, { kind: 'ramp', color: df.color }, { mat: 'surface' });
-      for (const s of [-1, 1]) addBox(host, [len / 2 + 0.05, 0.5, 0.09], [cx + nv[0] * 0.4, cy + nv[1] * 0.4, s * (zHalf + 0.08)], q, { kind: 'rail', color: df.color }, { mat: 'rail' });
+      // rails: the first ramp's side rails stop short of its lip so a marble rolling back on ramp 1
+      // has full clearance underneath (no wedge pocket at the U-turn)
+      for (const s of [-1, 1]) addBox(host, [len / 2 + 0.05 - (k === 0 ? 0.3 : 0), 0.5, 0.09], [cx + nv[0] * 0.4 - (k === 0 ? 0.3 * dir : 0), cy + nv[1] * 0.4, s * (zHalf + 0.08)], q, { kind: 'rail', color: df.color }, { mat: 'rail' });
       // bounce wall at the ramp's high end (marbles arriving from uphill turn around and roll down);
       // tall enough to catch fast lane exits that bounce up in 100-marble crowds
       addBox(host, [0.1, 1.25, zHalf + 0.32], [df.xh - dir * 0.14, df.yh + 0.85, 0], null, { kind: 'rail', color: df.color }, { mat: 'rail' });
@@ -200,7 +207,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
   }
 
   // ================================================================ 4) 시소 저울 다리 (seesaw balance bridge)
-  const SEE_X = -3.5, SEE_Y = -3.95;
+  const SEE_X = -3.5, SEE_Y = -4.6;
   const seeQ = qFromBasis([0, 0, -1], [0, 1, 0], [1, 0, 0]);   // local x = -z (long axis), local z = +x (hinge)
   const seeStiff = 30 + lrng() * 10;
   const seeBias = sign(lrng) * (1.0 + lrng() * 2.4);
@@ -210,22 +217,41 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     inertia: 6.0, gEff: GRAV, color: STAGE_THEME.seesaw.color, glow: STAGE_THEME.seesaw.glow,
   });
   // back catch wall behind the seesaw (overshoot bounces back onto the plank)
-  addBox(host, [0.1, 0.7, 2.95], [-4.58, -3.45, 0], null, { kind: 'rail', color: '#ffb347' }, { mat: 'rail' });
+  addBox(host, [0.1, 0.7, 2.95], [-4.58, SEE_Y + 0.5, 0], null, { kind: 'rail', color: '#ffb347' }, { mat: 'rail' });
   // tall glass backstop behind the connector (barely visible, catches any marble flung past the Z ramps)
-  addBox(host, [0.12, 3.3, 5.2], [-4.9, 0.3, 0], null, { kind: 'glassWall', axis: 'x' }, { mat: 'rail' });
+  addBox(host, [0.12, 4.0, 5.2], [-4.9, -0.4, 0], null, { kind: 'glassWall', axis: 'x' }, { mat: 'rail' });
   // side catch fences around the airlock → lanes → Z-ramp section: a 100-marble pile can squeeze a
   // marble over the lane walls; the fences bounce it back into the course instead of out of bounds
   for (const s of [-1, 1]) {
-    addBox(host, [4.95, 3.3, 0.1], [-0.05, -0.1, s * 4.2], null, { kind: 'hidden', fence: 'z', side: s }, { mat: 'rail' });
+    addBox(host, [4.95, 3.9, 0.1], [-0.05, -0.4, s * 4.2], null, { kind: 'hidden', fence: 'z', side: s }, { mat: 'rail' });
   }
 
   // ================================================================ 5) 중간 소용돌이 보울 (checkpoint)
-  const MID_RIM = -5.15;
+  const MID_RIM = -5.8;
   const MID = makeWell({
     cx: -3.5, cz: 0, rimR: 4.4, rimY: MID_RIM, throatR: 0.9, throatY: MID_RIM - 4.0, exp: 0.5,
     nseg: 28, edges: [0.0, 0.13, 0.36, 0.66, 1.0], gravity: GRAV,
   });
   addWellRim(MID, { ringRadius: MID.rimR + 0.12, ringY: MID.rimY, wallH: 2.2, nseg: 28, wallColor: '#3fc9ff', ringColor: '#5ee7ff', rimGlow: '#ffd166', throatGlow: '#ffd166' });
+  // v5: the Z connector passes over the mid bowl's +x rim. Shorten just the rim-wall boxes that
+  // would poke through the lower Z ramp so nothing rises out of the ramp surface (no snag wall).
+  {
+    const R1 = Z_RAMPS[1];
+    for (const s of MID.solids) {
+      if (!s.style || s.style.kind !== 'rimWall' || s.style.cx !== MID.cx) continue;
+      const x = s.pos[0], z = s.pos[2];
+      if (x < R1.xl - 0.2 || x > R1.xh + 0.2 || Math.abs(z) > 3.55) continue;
+      const rampY = R1.yh + (R1.yl - R1.yh) * ((x - R1.xh) / (R1.xl - R1.xh));
+      const bottom = s.pos[1] - s.half[1];
+      const limit = rampY - 0.5;
+      if (limit < bottom + 0.3) continue;
+      if (bottom + s.half[1] * 2 > limit) {
+        s.half[1] = (limit - bottom) / 2;
+        s.pos[1] = (limit + bottom) / 2;
+        s.style = { kind: 'hidden' };   // keep physics, hide the trimmed stub from the glass-cylinder view
+      }
+    }
+  }
   addWellArms(MID, [
     { r0: 1.15, r1: 2.55, h: 0.44, speed: sign(lrng) * (0.85 + lrng() * 0.25), color: '#5ee7ff', kick: 0.32, phase: 0 },
     { r0: 1.15, r1: 2.55, h: 0.44, speed: sign(lrng) * (0.85 + lrng() * 0.25), color: '#ffd166', kick: 0.32, phase: Math.PI },
@@ -281,7 +307,8 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       const pt = ARENA.pointAt(r, a, 0.04);
       jumpPad(host, {
         pos: pt.pos, normal: pt.normal, tangent: pt.tangent, radius: 0.78,
-        up: 3.7 + lrng() * 0.6, side: (lrng() < 0.5 ? -1 : 1) * (1.9 + lrng() * 0.5), cd: 0.75,
+        // v5: softer kick — a smooth hop that lands back in the bowl instead of a skyward launch
+        up: 2.5 + lrng() * 0.5, side: (lrng() < 0.5 ? -1 : 1) * (1.25 + lrng() * 0.4), cd: 0.9,
         color: STAGE_THEME.jump.color, glow: STAGE_THEME.jump.glow, seed: lrng(),
       });
     }
@@ -290,7 +317,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       const r = 2.15 + lrng() * 0.4;
       const pt = ARENA.pointAt(r, a, 0.38);
       ringBumper(host, {
-        center: pt.pos, normal: pt.normal, tangent: pt.tangent, ringR: 0.8, count: 6, r: 0.24, kick: 2.7,
+        center: pt.pos, normal: pt.normal, tangent: pt.tangent, ringR: 0.8, count: 6, r: 0.24, kick: 2.0,
         color: '#ff8fe0', ringColor: '#ffd166', phase: lrng() * Math.PI * 2,
       });
     }
@@ -493,7 +520,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
   const finY = FIN.throatY - 0.35;
   const topRef = 8.9;
   const progKnots = [
-    [9.0, 0.0], [3.7, 0.11], [2.1, 0.17], [0.8, 0.22], [0.35, 0.25], [-0.75, 0.28], [-2.15, 0.33], [-3.55, 0.37], [SEE_Y, 0.40], [MID_RIM, 0.44],
+    [9.0, 0.0], [3.7, 0.11], [2.1, 0.17], [0.8, 0.22], [0.35, 0.25], [-0.75, 0.28], [-1.6, 0.31], [-2.8, 0.35], [-4.2, 0.39], [SEE_Y, 0.41], [MID_RIM, 0.45],
     [MID.throatY, 0.52], [HOP.throatY, 0.56], [WHEEL_CY, 0.63], [WHEEL_CY - 1.62, 0.70], [ARENA_RIM, 0.72],
     [ARENA.throatY, 0.82], [FIN_RIM, 0.88], [FIN.throatY, 0.97], [finY, 1.0],
   ];
@@ -517,6 +544,8 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     gravity: GRAV,
     maxTime: 260,
     maxSpeed: 10,
+    // v5 pack dynamics — stronger draft so the whole field stays in touch through the gated stages
+    pack: { catchUp: 0.30, leaderSlow: 0.55, startGap: 0.008, fullGap: 0.06, leadGap: 0.006, leadFade: 0.02 },
     bounds: { min: [-8.4, finY - 0.9, -5.4], max: [5.3, 9.6, 5.4] },
     center: [-1.5, centerY, 0],
     view: { fitW: 13.9, fitH: fitH + 0.4, center: [-1.5, centerY, 0], tilt: 0.5 },
@@ -527,7 +556,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     },
     solids,
     stageMarks: [
-      ['upperThroat', 3.7], ['airlockEnd', 2.10], ['roof', 1.70], ['lanesEnd', -0.75], ['zRampEnd', -3.55],
+      ['upperThroat', 3.7], ['airlockEnd', 2.10], ['roof', 1.70], ['lanesEnd', -0.75], ['zRampEnd', -4.2],
       ['midRim', MID_RIM], ['midThroat', MID.throatY], ['hopThroat', HOP.throatY], ['wheelCenter', WHEEL_CY],
       ['wheelBottom', WHEEL_CY - 1.62], ['arenaRim', ARENA_RIM], ['arenaThroat', ARENA.throatY],
       ['hgThroat', HG.yThroat], ['finRim', FIN_RIM], ['finThroat', FIN.throatY],
@@ -603,18 +632,20 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
           }
         }
       }
-      // 4) mid vortex bowl swirl
-      if (inMidBowl(p)) { if (wellSwirl(MID, ball, h, race, { accel: 8, drag: 0.5, agit: 1.5 })) return; }
+      // 4) mid vortex bowl swirl (v5: long, calm spiral — the pack regroups here)
+      if (inMidBowl(p)) { if (wellSwirl(MID, ball, h, race, { accel: 9, drag: 0.16, agit: 1.0, orbit: 0.97, dwellStart: 24, dwellEnd: 34 })) return; }
       // 5) jump-pad arena swirl
-      if (inArena(p)) { if (wellSwirl(ARENA, ball, h, race, { accel: 8, drag: 0.5, agit: 1.5 })) return; }
+      if (inArena(p)) { if (wellSwirl(ARENA, ball, h, race, { accel: 9, drag: 0.16, agit: 1.0, orbit: 0.97, dwellStart: 24, dwellEnd: 34 })) return; }
       // 6) final vortex bowl swirl
-      if (inFinal(p)) { if (wellSwirl(FIN, ball, h, race, { accel: 8, drag: 0.55, agit: 1.4 })) return; }
+      if (inFinal(p)) { if (wellSwirl(FIN, ball, h, race, { accel: 9, drag: 0.2, agit: 1.0, orbit: 0.95, dwellStart: 22, dwellEnd: 32 })) return; }
     },
     nudge(ball, attempt, race) {
       const p = ball.body.position;
       const v = ball.body.velocity;
       const rng = race.rng || Math.random;
       ball.body.angularVelocity.set(0, 0, 0);
+      // v5: a position reset is a last resort — only after ~3 s of continuous stillness.
+      const desperate = (ball.still || 0) >= 3.0 || (ball.trap || 0) >= 4.0;
       const push = Math.min(5.5, 2.0 + attempt * 0.55);
       // wheel chamber: push tangentially in the rotation direction
       if (inRotorChamber(p)) {
@@ -638,15 +669,19 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       if (p.y > 1.85 && p.x < 4.1) {
         // airlock ramp: push down-slope
         v.x += airDown[0] * push; v.y += airDown[1] * push; v.z -= p.z * 1.2;
-        if (attempt >= 3) { const pt = addAt(airQ, [(rng() - 0.5) * 1.8, 0.6, (rng() - 0.5) * 1.4], airC); p.set(pt[0], pt[1], pt[2]); v.set(airDown[0] * 2.2, airDown[1] * 2.2, 0); }
+        if (desperate && attempt >= 3) { const pt = addAt(airQ, [(rng() - 0.5) * 1.8, 0.6, (rng() - 0.5) * 1.4], airC); p.set(pt[0], pt[1], pt[2]); v.set(airDown[0] * 2.2, airDown[1] * 2.2, 0); }
         return;
       }
-      if (p.y > -3.70 && p.y < -0.80 && p.x > -2.9 && p.x < 4.7) {
+      if (p.y > -4.40 && p.y < -0.80 && p.x > -3.45 && p.x < 3.2) {
         // 2-tier Z connector: push along the current ramp (teleport goes AHEAD, never back to the top)
-        const R = p.y > -2.25 ? Z_RAMPS[0] : Z_RAMPS[1];
+        const R0 = Z_RAMPS[0], R1 = Z_RAMPS[1];
+        const yR0 = R0.yh + (R0.yl - R0.yh) * clamp((p.x - R0.xh) / (R0.xl - R0.xh), 0, 1);
+        const R = (p.x <= R0.xl + 0.05 && p.y > yR0 - 0.35) ? R0 : R1;
         const bsp = Math.hypot(v.x, v.y, v.z);
-        v.x += R.lx[0] * push; v.y += R.lx[1] * push - 0.4; v.z += (p.z > 0 ? 1 : -1) * 1.4;
-        if (attempt >= 4) {
+        const zsg = p.z > 0 ? -1 : 1;
+        v.x += R.lx[0] * push; v.y += R.lx[1] * push - 0.4;
+        v.z += (Math.abs(p.z) > 1.7 ? zsg * 1.8 : (p.z > 0 ? 1 : -1) * 1.4);
+        if (desperate && attempt >= 4) {
           if (R === Z_RAMPS[0]) {
             // wedged in the notch between the two Z ramps: drop it onto the lower ramp's upper third
             const R1 = Z_RAMPS[1], d = 1.35;
@@ -655,14 +690,14 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
           } else { p.set(R.xl - R.lx[0] * 0.25, R.yl + 0.55, 0); v.set(R.lx[0] * 2.6, R.lx[1] * 2.6, 0); }
           return;
         }
-        if (attempt >= 5 && bsp < 0.3) { p.set(R.cx + R.lx[0] * 1.4, R.cy + R.lx[1] * 1.4 + 0.45, (p.z > 0 ? 1 : -1) * 0.5); v.set(R.lx[0] * 2.4, R.lx[1] * 2.4, 0); }
+        if (desperate && attempt >= 5 && bsp < 0.3) { p.set(R.cx + R.lx[0] * 1.4, R.cy + R.lx[1] * 1.4 + 0.45, (p.z > 0 ? 1 : -1) * 0.5); v.set(R.lx[0] * 2.4, R.lx[1] * 2.4, 0); }
         return;
       }
-      if (p.y > -1.07 && p.x > -2.9 && p.x < 4.7) {
+      if (p.y > -1.10 && p.x > -2.9 && p.x < 4.7) {
         // roof / lanes: push downhill (-x) and to whichever lane side we're on
         const side = p.z > 0 ? 1 : -1;
         v.x += laneDown[0] * push; v.y += laneDown[1] * push - 0.3; v.z += side * 1.8;
-        if (attempt >= 3) { const pt = laneSurf(LANE_TOP_X - (0.8 + rng() * 2.4), side, 0.45); p.set(pt[0], pt[1], pt[2]); v.set(laneDown[0] * 2, laneDown[1] * 2, 0); }
+        if (desperate && attempt >= 3) { const pt = laneSurf(LANE_TOP_X - (0.8 + rng() * 2.4), side, 0.45); p.set(pt[0], pt[1], pt[2]); v.set(laneDown[0] * 2, laneDown[1] * 2, 0); }
         return;
       }
       if (p.y > MID.throatY - 0.1) {
@@ -672,13 +707,13 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
           v.x += (-dz / r) * 1.1 - (dx / r) * push;
           v.z += (dx / r) * 1.1 - (dz / r) * push;
           v.y -= 1.3;
-          if (attempt >= 3) { p.x = MID.cx + dx * 0.6; p.z = dz * 0.6; v.y -= 1.4; }
+          if (desperate && attempt >= 3) { p.x = MID.cx + dx * 0.6; p.z = dz * 0.6; v.y -= 1.4; }
           return;
         }
         // seesaw region: slide toward the lower end
         const lowZ = Math.abs(seesaw.state.angle) > 0.05 ? (seesaw.state.angle < 0 ? -1 : 1) : (p.z >= 0 ? 1 : -1);
         v.z += lowZ * push; v.x -= 0.8; v.y -= 0.4;
-        if (attempt >= 3) { p.set(SEE_X + jit(rng, 0.45), SEE_Y + 0.5, lowZ * (1.4 + rng() * 1.0)); v.set(0, 0, lowZ * 1.6); }
+        if (desperate && attempt >= 3) { p.set(SEE_X + jit(rng, 0.45), SEE_Y + 0.5, lowZ * (1.4 + rng() * 1.0)); v.set(0, 0, lowZ * 1.6); }
         return;
       }
       if (inArena(p)) {
@@ -687,14 +722,14 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
         v.x += (-dz / r) * 1.1 - (dx / r) * push;
         v.z += (dx / r) * 1.1 - (dz / r) * push;
         v.y -= 1.3;
-        if (attempt >= 3) { p.set(ARENA.cx + jit(rng, 0.12), ARENA.throatY + 0.6, jit(rng, 0.12)); v.set(0, -1.5, 0); }
+        if (desperate && attempt >= 3) { p.set(ARENA.cx + jit(rng, 0.12), ARENA.throatY + 0.6, jit(rng, 0.12)); v.set(0, -1.5, 0); }
         return;
       }
       if (p.y > ARENA.rimY + 0.1 && p.y < WHEEL_CY + 1.15) {
         // hopper / wheel exit zone: push toward the arena center; a marble wedged just outside
         // the wheel ring (between the ring wall and the arena rim) is dropped at the arena throat
         v.x += (WHEEL_CX - p.x) * 0.8; v.y -= 1.0; v.z -= p.z * 0.8;
-        if (attempt >= 3) {
+        if (desperate && attempt >= 3) {
           p.set(ARENA.cx + jit(rng, 0.12), ARENA.throatY + 0.6, jit(rng, 0.12));
           v.set(0, -1.5, 0);
         }
@@ -706,7 +741,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
         v.x += (-dz / r) * 1.1 - (dx / r) * push;
         v.z += (dx / r) * 1.1 - (dz / r) * push;
         v.y -= 1.3;
-        if (attempt >= 3) { p.x = FIN.cx + dx * 0.7; p.z = dz * 0.7; v.y -= 1.4; }
+        if (desperate && attempt >= 3) { p.x = FIN.cx + dx * 0.7; p.z = dz * 0.7; v.y -= 1.4; }
         return;
       }
       if (p.y > HG.yRoofEdge - 0.1) {
@@ -714,7 +749,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
         if (p.y > HG.yThroat + 0.05) v.x += (p.x < HG.cx ? 1 : -1) * push;
         else { v.y -= 2.4; v.x += (HG.cx - p.x) * 0.8; }     // past the lip: fall onto the bounce bar
         v.y -= 1.0; v.z -= p.z * 0.8;
-        if (attempt >= 4 && Math.hypot(v.x, v.y, v.z) < 0.6) { p.set(HG.cx + jit(rng, 0.25), HG.yThroat - 0.45, p.z * 0.4); v.set(0, -2.4, 0); }
+        if (desperate && attempt >= 4 && Math.hypot(v.x, v.y, v.z) < 0.6) { p.set(HG.cx + jit(rng, 0.25), HG.yThroat - 0.45, p.z * 0.4); v.set(0, -2.4, 0); }
         return;
       }
       v.y -= 2.0;
@@ -749,7 +784,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
         p.set(MID.cx + Math.cos(th) * rr, MID.yOf(rr) + 0.4, Math.sin(th) * rr);
         v.set(-Math.sin(th) * 3.0, 0, Math.cos(th) * 3.0);
       } else if (p.y < -0.80) {
-        const R = p.y > -2.3 ? Z_RAMPS[0] : Z_RAMPS[1];
+        const R = p.y > -2.90 ? Z_RAMPS[0] : Z_RAMPS[1];
         p.set(R.cx, R.cy + 1.0, (rnd() - 0.5) * 1.2);
         v.set(R.lx[0] * 2.4, R.lx[1] * 2.4, 0);
       } else if (p.y < 3.0) {
