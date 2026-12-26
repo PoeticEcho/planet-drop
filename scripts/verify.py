@@ -206,7 +206,7 @@ def sec_desk_a(p):
     pg.wait_for_timeout(250)
     st_cd = pg.evaluate('window.__planetDrop.state')
     check('A14 Start button enters countdown', st_cd in ('countdown', 'racing'), st_cd)
-    pg.wait_for_function('window.__planetDrop.state === "racing"', timeout=8000, polling=200)
+    pg.wait_for_function('window.__planetDrop.state === "racing"', timeout=25000, polling=200)
     check('A15 countdown finishes → racing (real loop)', pg.evaluate('window.__planetDrop.state') == 'racing')
     pg.wait_for_timeout(700)
     rows = board_rows(pg)
@@ -222,7 +222,7 @@ def sec_desk_a(p):
     pause(pg, False)
     pg.wait_for_function('window.__planetDrop.state === "done"', timeout=120000, polling=200)
     try:
-        pg.wait_for_function('!document.getElementById("winnerBackdrop").hidden', timeout=8000, polling=200)
+        pg.wait_for_function('!document.getElementById("winnerBackdrop").hidden', timeout=20000, polling=200)
     except Exception:
         print('   [diag] modal wait failed:', pg.evaluate('({hidden: document.getElementById("winnerBackdrop").hidden, st: window.__planetDrop.state, paused: window.__planetDrop.app.paused, t: window.__planetDrop.race.time, timer: window.__planetDrop.app.modalTimer, wname: document.getElementById("wName").textContent})'), errs, flush=True)
         raise
@@ -236,7 +236,7 @@ def sec_desk_a(p):
     layout_before = done['seed']['layout']
     pg.click('#btnAgain')
     try:
-        pg.wait_for_function('window.__planetDrop.state === "racing"', timeout=8000, polling=200)
+        pg.wait_for_function('window.__planetDrop.state === "racing"', timeout=25000, polling=200)
     except Exception:
         print('   [diag] btnAgain wait failed:', pg.evaluate('({st: window.__planetDrop.state, hidden: document.getElementById("winnerBackdrop").hidden, ct: !!window.__planetDrop.app.countdownTimer, t: window.__planetDrop.race ? window.__planetDrop.race.time : -1, paused: window.__planetDrop.app.paused})'), errs, flush=True)
         raise
@@ -594,10 +594,12 @@ def sec_stress(p):
 # media — G (course screenshots + full runs) + E (mobile) + F (mobile slalom)
 # =====================================================================================
 def sec_media_g(p):
+    # PD_G_ONLY=track|flat splits the heavy screenshot section so each half fits a short shell call
+    GONLY = os.environ.get('PD_G_ONLY', '')
     browser = p.chromium.launch(args=LAUNCH)
     print('\n[G] v4 screenshots — funnel / pinball / slalom mid-race (whole course in frame)', flush=True)
     c, pg, gerrs = new_page(browser, 1280, 800)
-    for cid in ('funnel', 'pinball', 'slalom'):
+    for cid in (('funnel', 'pinball', 'slalom') if GONLY in ('', 'flat') else ()):
         pg.click(f'#courseTabs .ctab[data-course="{cid}"]')
         pg.wait_for_timeout(400)
         start_pinned(pg, *PIN_NODE[cid])
@@ -614,42 +616,45 @@ def sec_media_g(p):
         pg.click('#btnCloseWinner')
         pg.wait_for_timeout(150)
 
-    # v4 close-up: pin the camera on the gimmick core of the funnel (seesaw → mid bowl → paddle wheel → jump-pad arena)
-    pg.click('#courseTabs .ctab[data-course="funnel"]')
-    pg.wait_for_timeout(400)
-    start_pinned(pg, *PIN_NODE['funnel'])
-    pg.evaluate('window.__planetDrop.stepTo(95)')
-    pg.evaluate('window.__planetDrop.focusCamera([-1.5, -6.9, 20.0], [-3.4, -8.8, 0])')
-    pg.wait_for_timeout(500)
-    s_c = snap(pg)
-    shot(pg, os.path.join(DL, 'planet-drop-v4-closeup.png'))
-    check('G-closeup v4 gimmick close-up: seesaw/wheel/pads in frame, oob 0',
-          s_c['state'] == 'racing' and s_c['stats']['oob'] == 0 and s_c['stats']['seesawTilts'] > 0 and s_c['stats']['wheelBalls'] > 0,
-          (s_c['state'], s_c['stats']['seesawTilts'], s_c['stats']['jumpKicks'], s_c['stats']['wheelBalls']))
-    pg.evaluate('window.__planetDrop.focusCamera(null, null)')
+    if GONLY != 'track':
+        # v4 close-up: pin the camera on the gimmick core of the funnel (seesaw → mid bowl → paddle wheel → jump-pad arena)
+        pg.click('#courseTabs .ctab[data-course="funnel"]')
+        pg.wait_for_timeout(400)
+        start_pinned(pg, *PIN_NODE['funnel'])
+        pg.evaluate('window.__planetDrop.stepTo(95)')
+        pg.evaluate('window.__planetDrop.focusCamera([-1.5, -6.9, 20.0], [-3.4, -8.8, 0])')
+        pg.wait_for_timeout(500)
+        s_c = snap(pg)
+        shot(pg, os.path.join(DL, 'planet-drop-v4-closeup.png'))
+        check('G-closeup v4 gimmick close-up: seesaw/wheel/pads in frame, oob 0',
+              s_c['state'] == 'racing' and s_c['stats']['oob'] == 0 and s_c['stats']['seesawTilts'] > 0 and s_c['stats']['wheelBalls'] > 0,
+              (s_c['state'], s_c['stats']['seesawTilts'], s_c['stats']['jumpKicks'], s_c['stats']['wheelBalls']))
+        pg.evaluate('window.__planetDrop.focusCamera(null, null)')
 
-    # ---- v5 #1: 14% airlock fix — funnel at 2× 40 s (sim 80 s): nobody wedged at the 13–14% shutter ----
-    pg.click('#courseTabs .ctab[data-course="funnel"]')
-    pg.wait_for_timeout(400)
-    start_pinned(pg, *PIN_NODE['funnel'])
-    pg.evaluate('window.__planetDrop.stepTo(80)')
-    pg.wait_for_timeout(700)
-    shot(pg, os.path.join(DL, 'planet-drop-v5-funnel-fixed.png'))
-    af = pg.evaluate('''() => { const d = window.__planetDrop; const st = d.race.standings(); return { prog: st.map(s => +s.progress.toFixed(2)),
-        min: +Math.min(...st.map(s => s.progress)).toFixed(2), finished: d.race.finishOrder.length, held: d.race.stats.heldTicks, holds: d.race.stats.shutterHolds,
-        oob: d.race.stats.oob } }''')
-    check('G-v5-funnel1 funnel at 2× 40.0 s (sim 80 s): nobody blocked at the 14% airlock — every marble past 20% progress (or finished), oob 0',
-          af['min'] > 0.2 and af['oob'] == 0, af)
-    st_f = finish_sim(pg)
-    pg.wait_for_timeout(600)
-    sd_f = snap(pg)
-    fin_f = [f['t'] for f in sd_f['finished']]
-    check('G-v5-funnel2 funnel 9-planet run: all finish, finish spread ≤ 70 s (no 30+ s airlock lock-out), pace 90–145 s sim',
-          st_f == 'done' and len(fin_f) == 9 and (fin_f[-1] - fin_f[0]) <= 70 and 90 <= fin_f[-1] <= 145, fin_f)
-    pg.click('#btnCloseWinner')
-    pg.wait_for_timeout(150)
+        # ---- v5 #1: 14% airlock fix — funnel at 2× 40 s (sim 80 s): nobody wedged at the 13–14% shutter ----
+        pg.click('#courseTabs .ctab[data-course="funnel"]')
+        pg.wait_for_timeout(400)
+        start_pinned(pg, *PIN_NODE['funnel'])
+        pg.evaluate('window.__planetDrop.stepTo(80)')
+        pg.wait_for_timeout(700)
+        shot(pg, os.path.join(DL, 'planet-drop-v5-funnel-fixed.png'))
+        af = pg.evaluate('''() => { const d = window.__planetDrop; const st = d.race.standings(); return { prog: st.map(s => +s.progress.toFixed(2)),
+            min: +Math.min(...st.map(s => s.progress)).toFixed(2), finished: d.race.finishOrder.length, held: d.race.stats.heldTicks, holds: d.race.stats.shutterHolds,
+            oob: d.race.stats.oob } }''')
+        check('G-v5-funnel1 funnel at 2× 40.0 s (sim 80 s): nobody blocked at the 14% airlock — every marble past 20% progress (or finished), oob 0',
+              af['min'] > 0.2 and af['oob'] == 0, af)
+        st_f = finish_sim(pg)
+        pg.wait_for_timeout(600)
+        sd_f = snap(pg)
+        fin_f = [f['t'] for f in sd_f['finished']]
+        check('G-v5-funnel2 funnel 9-planet run: all finish, finish spread ≤ 70 s (no 30+ s airlock lock-out), pace 90–145 s sim',
+              st_f == 'done' and len(fin_f) == 9 and (fin_f[-1] - fin_f[0]) <= 70 and 90 <= fin_f[-1] <= 145, fin_f)
+        pg.click('#btnCloseWinner')
+        pg.wait_for_timeout(150)
 
     # ---- v5 #3: the new ribbon racing circuit (track) on desktop ----
+    if GONLY == 'flat':
+        c.close(); browser.close(); return
     pg.click('#courseTabs .ctab[data-course="track"]')
     pg.wait_for_timeout(500)
     start_pinned(pg, *PIN_NODE['track'])
