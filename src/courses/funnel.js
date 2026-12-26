@@ -33,7 +33,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
 
   // ================================================================ 1) 상단 와이드 깔때기
   const upper = makeWell({
-    rimR: 4.6, rimY: 8.0, throatR: 0.95, throatY: 3.7, exp: 0.5,
+    rimR: 4.6, rimY: 8.0, throatR: 0.8, throatY: 3.7, exp: 0.4,
     nseg: 28, edges: [0.0, 0.085, 0.23, 0.46, 0.72, 1.0], gravity: GRAV,
   });
   addWellRim(upper, { ringRadius: upper.rimR + 0.12, ringY: upper.rimY, wallH: 1.12, nseg: 28 });
@@ -68,8 +68,8 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     half: [0.13, 0.78, AIR_Z + 0.06],
     closedLocal: [-airLen / 2 + gateD, 0.12 + 0.78 - 0.04, 0],
     liftLocal: [0, 1, 0], liftDist: 1.4,
-    closedDwell: 15.0 + lrng() * 2.0, openDwell: 0.9 + lrng() * 0.3,
-    initialDwell: 25.0 + lrng() * 2.0, speed: 1.35, behindLocal: [-1, 0, 0], queueLen: 6.2,
+    closedDwell: 17.0 + lrng() * 2.0, openDwell: 0.9 + lrng() * 0.3,
+    initialDwell: 56.0 + lrng() * 3.0, speed: 1.35, behindLocal: [-1, 0, 0], queueLen: 6.2,
   });
 
   // ================================================================ 3) 갈림길 듀얼 루트 (tent splitter + two lanes)
@@ -212,12 +212,17 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
   // back catch wall behind the seesaw (overshoot bounces back onto the plank)
   addBox(host, [0.1, 0.7, 2.95], [-4.58, -3.45, 0], null, { kind: 'rail', color: '#ffb347' }, { mat: 'rail' });
   // tall glass backstop behind the connector (barely visible, catches any marble flung past the Z ramps)
-  addBox(host, [0.12, 2.4, 4.4], [-4.9, -0.8, 0], null, { kind: 'glassWall', axis: 'x' }, { mat: 'rail' });
+  addBox(host, [0.12, 3.3, 5.2], [-4.9, 0.3, 0], null, { kind: 'glassWall', axis: 'x' }, { mat: 'rail' });
+  // side catch fences around the airlock → lanes → Z-ramp section: a 100-marble pile can squeeze a
+  // marble over the lane walls; the fences bounce it back into the course instead of out of bounds
+  for (const s of [-1, 1]) {
+    addBox(host, [4.95, 3.3, 0.1], [-0.05, -0.1, s * 4.2], null, { kind: 'hidden', fence: 'z', side: s }, { mat: 'rail' });
+  }
 
   // ================================================================ 5) 중간 소용돌이 보울 (checkpoint)
   const MID_RIM = -5.15;
   const MID = makeWell({
-    cx: -3.5, cz: 0, rimR: 4.4, rimY: MID_RIM, throatR: 1.1, throatY: MID_RIM - 4.0, exp: 0.5,
+    cx: -3.5, cz: 0, rimR: 4.4, rimY: MID_RIM, throatR: 0.9, throatY: MID_RIM - 4.0, exp: 0.5,
     nseg: 28, edges: [0.0, 0.13, 0.36, 0.66, 1.0], gravity: GRAV,
   });
   addWellRim(MID, { ringRadius: MID.rimR + 0.12, ringY: MID.rimY, wallH: 2.2, nseg: 28, wallColor: '#3fc9ff', ringColor: '#5ee7ff', rimGlow: '#ffd166', throatGlow: '#ffd166' });
@@ -236,11 +241,11 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
   const WHEEL_CX = -3.5, WHEEL_CY = HOP.throatY - 1.64;
   const wheelDir = sign(lrng);
   const wheelArms = lrng() < 0.55 ? 5 : 4;
-  const wheelSpeed = wheelDir * (0.085 + lrng() * 0.022);
+  const wheelSpeed = wheelDir * (0.70 + lrng() * 0.16);   // ~7.5–9 s per turn: brisk and clearly visible
   const wheelExitAngle = wheelDir > 0 ? 0 : 180;
   const wheel = paddleWheelStage(host, {
-    center: [WHEEL_CX, WHEEL_CY, 0], wallR: 1.62, hubR: 0.5, tipR: 1.48, depth: 1.9, arms: wheelArms, speed: wheelSpeed,
-    entranceAngle: 90, entranceHalf: 26, exitAngle: wheelExitAngle, exitHalf: 38,
+    center: [WHEEL_CX, WHEEL_CY, 0], wallR: 1.62, hubR: 0.42, tipR: 1.5, thick: 0.08, depth: 1.9, arms: wheelArms, speed: wheelSpeed,
+    entranceAngle: 90, entranceHalf: 32, exitAngle: wheelExitAngle, exitHalf: 40,
     color: STAGE_THEME.wheel.color, glow: STAGE_THEME.wheel.glow,
   });
   const WH_R = 2.15;
@@ -249,7 +254,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
   const ACX = WHEEL_CX - wheelDir * 1.055;   // arena / hourglass / finale sit under the wheel's exit side
   const ARENA_RIM = WHEEL_CY - 1.93;
   const ARENA = makeWell({
-    cx: ACX, cz: 0, rimR: 3.4, rimY: ARENA_RIM, throatR: 0.9, throatY: ARENA_RIM - 2.6, exp: 0.5,
+    cx: ACX, cz: 0, rimR: 3.4, rimY: ARENA_RIM, throatR: 0.72, throatY: ARENA_RIM - 2.6, exp: 0.5,
     nseg: 24, edges: [0.0, 0.12, 0.32, 0.6, 1.0], gravity: GRAV,
   });
   addWellRim(ARENA, { ringRadius: ARENA.rimR + 0.12, ringY: ARENA.rimY, wallH: 2.1, nseg: 24, wallColor: '#6d5bd0', ringColor: '#b388ff', rimGlow: '#ffffff', throatGlow: '#b388ff' });
@@ -276,7 +281,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       const pt = ARENA.pointAt(r, a, 0.04);
       jumpPad(host, {
         pos: pt.pos, normal: pt.normal, tangent: pt.tangent, radius: 0.78,
-        up: 3.0 + lrng() * 0.6, side: (lrng() < 0.5 ? -1 : 1) * (1.8 + lrng() * 0.5), cd: 0.75,
+        up: 3.7 + lrng() * 0.6, side: (lrng() < 0.5 ? -1 : 1) * (1.9 + lrng() * 0.5), cd: 0.75,
         color: STAGE_THEME.jump.color, glow: STAGE_THEME.jump.glow, seed: lrng(),
       });
     }
@@ -294,7 +299,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
   // ================================================================ 8) V자 모래시계 슈트 (V funnel + bounce roof)
   const HG = { cx: ACX, yTop: ARENA.throatY - 0.20, yThroat: ARENA.throatY - 1.30, yStair: ARENA.throatY - 1.9, yRoof: ARENA.throatY - 2.50, yRoofEdge: ARENA.throatY - 3.25 };
   vHopper(host, {
-    cx: HG.cx, yTop: HG.yTop, yThroat: HG.yThroat, halfTop: 2.45, halfGap: 0.62, depthHalf: 1.05,
+    cx: HG.cx, yTop: HG.yTop, yThroat: HG.yThroat, halfTop: 2.45, halfGap: 0.5, depthHalf: 1.05,
     thick: 0.12, color: STAGE_THEME.hourglass.color, glow: STAGE_THEME.hourglass.glow, wallH: 0.5,
   });
   {
@@ -317,7 +322,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
   // ================================================================ 9) 피날레 골인 깔때기 (final vortex bowl)
   const FIN_RIM = HG.yRoofEdge + 0.20;
   const FIN = makeWell({
-    cx: ACX, cz: 0, rimR: 3.7, rimY: FIN_RIM, throatR: 0.9, throatY: FIN_RIM - 3.2, exp: 0.5,
+    cx: ACX, cz: 0, rimR: 3.7, rimY: FIN_RIM, throatR: 0.72, throatY: FIN_RIM - 3.2, exp: 0.5,
     nseg: 24, edges: [0.0, 0.13, 0.36, 0.66, 1.0], gravity: GRAV,
   });
   addWellRim(FIN, { ringRadius: FIN.rimR + 0.12, ringY: FIN.rimY, wallH: 2.0, nseg: 24, wallColor: '#3fc9ff', ringColor: '#ff7ad9', rimGlow: '#ffd166', throatGlow: '#5ee7ff' });
@@ -366,21 +371,36 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
   // merge well solids
   for (const w of [upper, MID, HOP, ARENA, FIN]) for (const s of w.solids) solids.push(s);
 
-  // ---- wheel-jam rescue: a marble wedged motionless inside the paddle wheel (e.g. piled on the
-  // hub in a crowded layout) is lifted over to the far side of the arena bowl after 6 s
+  // ---- wheel-jam rescue: a marble that goes motionless inside the paddle wheel chamber (wedged on
+  // the hub or between two paddles in a crowded layout) gets a gentle paddle-scoop push along the
+  // wheel's rotation direction after ~2 s; if it is still stuck after two of those (~4 s in total) it
+  // is popped out through the exit gap onto the arena bowl. Riding marbles (speed ≥ 0.35) are left alone.
   host.tickers.push((b, h, race) => {
     if (b.finished) return;
     const p = b.body.position, v = b.body.velocity;
-    if (inWheelBox(p) && Math.hypot(v.x, v.y, v.z) < 0.04) {
+    const dx = p.x - WHEEL_CX, dy = p.y - WHEEL_CY;
+    const inRotor = dx * dx + dy * dy < 1.62 * 1.62 && Math.abs(p.z) < 1.2 && p.y > WHEEL_CY - 1.4;
+    if (inRotor && Math.hypot(v.x, v.y, v.z) < 0.35) {
       b.wheelStill = (b.wheelStill || 0) + h;
-      if (b.wheelStill > 40) {
+      if (b.wheelStill > 2.0) {
         b.wheelStill = 0;
-        const rnd = (race && race.rng) || Math.random;
-        const thA = (WHEEL_CX > ACX ? 0 : Math.PI) + (rnd() - 0.5) * 0.9;
-        const ptA = ARENA.pointAt(2.45, thA, 0.55);
-        p.set(ptA.pos[0], ptA.pos[1], ptA.pos[2]);
-        v.set(-Math.sin(thA) * 2.2, -0.6, Math.cos(thA) * 2.2);
-        b.body.angularVelocity.set(0, 0, 0);
+        b.wheelRescues = (b.wheelRescues || 0) + 1;
+        const r = Math.hypot(dx, dy) || 1;
+        const sg = wheelDir > 0 ? 1 : -1;
+        if (b.wheelRescues <= 2) {
+          // scoop assist: tangential shove in the rotation direction, rolled slightly off the hub
+          v.x += (-dy / r) * sg * 1.4 + (dx / r) * 0.5;
+          v.y += (dx / r) * sg * 1.4 + (dy / r) * 0.5 - 0.3;
+        } else {
+          b.wheelRescues = 0;
+          const rnd = (race && race.rng) || Math.random;
+          const thA = (WHEEL_CX > ACX ? 0 : Math.PI) + (rnd() - 0.5) * 0.9;
+          const ptA = ARENA.pointAt(2.45, thA, 0.55);
+          p.set(ptA.pos[0], ptA.pos[1], ptA.pos[2]);
+          v.set(-Math.sin(thA) * 2.2, -0.6, Math.cos(thA) * 2.2);
+          b.body.angularVelocity.set(0, 0, 0);
+          race.stats.rescues++;
+        }
       }
     } else b.wheelStill = 0;
   });
@@ -462,8 +482,10 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
 
   // ---- region predicates
   const inWheelBox = (p) => { const dx = p.x - WHEEL_CX, dy = p.y - WHEEL_CY; return dx * dx + dy * dy < WH_R * WH_R && Math.abs(p.z) < 1.3; };
+  // the rotor chamber proper (inside the ring wall): only marbles here are 'riding the wheel'
+  const inRotorChamber = (p) => { const dx = p.x - WHEEL_CX, dy = p.y - WHEEL_CY; return dx * dx + dy * dy < 1.62 * 1.62 && Math.abs(p.z) < 1.25 && p.y > WHEEL_CY - 1.35; };
   const inMidBowl = (p) => p.y <= MID.rimY + 0.25 && p.y > MID.throatY && Math.hypot(p.x - MID.cx, p.z) < MID.rimR + 0.3 && !inWheelBox(p);
-  const inArena = (p) => p.y <= ARENA.rimY + 0.25 && p.y > ARENA.throatY && Math.hypot(p.x - ARENA.cx, p.z) < ARENA.rimR + 0.35;
+  const inArena = (p) => p.y <= ARENA.rimY + 0.5 && p.y > ARENA.throatY && Math.hypot(p.x - ARENA.cx, p.z) < ARENA.rimR + 0.35;
   const inFinal = (p) => p.y <= FIN.rimY + 0.25 && p.y > FIN.throatY - 0.35 && Math.hypot(p.x - FIN.cx, p.z) < FIN.rimR + 0.3;
   const airLocal = (p) => qRotate(airQi, [p.x - airC[0], p.y - airC[1], p.z - airC[2]]);
   const laneLocal = (p) => qRotate(laneQi, [p.x - laneC[0], p.y - laneC[1], p.z - laneC[2]]);
@@ -518,7 +540,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
     tickers: host.tickers,
     held(p) {
       // marbles riding the paddle wheel are carried around by it — don't stall-nudge them
-      if (inWheelBox(p) && p.y > WHEEL_CY - 1.2 && p.y < WHEEL_CY + 1.55) return true;
+      if (inRotorChamber(p)) return true;
       for (let i = 0; i < host.heldChecks.length; i++) if (host.heldChecks[i](p)) return true;
       return false;
     },
@@ -553,7 +575,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       {
         const r0 = Math.hypot(p.x, p.z);
         if (p.y > 3.64 && r0 < upper.rimR + 0.45) {
-          if (wellSwirl(upper, ball, h, race, { accel: 9, drag: 0.14, agit: 2.0 })) return;
+          if (wellSwirl(upper, ball, h, race, { accel: 9, drag: 0.10, agit: 2.0, orbit: 0.95 })) return;
         }
       }
       // 2) airlock ramp: gentle downhill assist so marbles never dither on the lip
@@ -595,7 +617,7 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
       ball.body.angularVelocity.set(0, 0, 0);
       const push = Math.min(5.5, 2.0 + attempt * 0.55);
       // wheel chamber: push tangentially in the rotation direction
-      if (inWheelBox(p)) {
+      if (inRotorChamber(p)) {
         const dx = p.x - WHEEL_CX, dy = p.y - WHEEL_CY;
         const r = Math.hypot(dx, dy) || 1;
         const sg = wheelDir > 0 ? 1 : -1;
@@ -624,7 +646,15 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
         const R = p.y > -2.25 ? Z_RAMPS[0] : Z_RAMPS[1];
         const bsp = Math.hypot(v.x, v.y, v.z);
         v.x += R.lx[0] * push; v.y += R.lx[1] * push - 0.4; v.z += (p.z > 0 ? 1 : -1) * 1.4;
-        if (attempt >= 4) { p.set(R.xl - R.lx[0] * 0.25, R.yl + 0.55, 0); v.set(R.lx[0] * 2.6, R.lx[1] * 2.6, 0); return; }
+        if (attempt >= 4) {
+          if (R === Z_RAMPS[0]) {
+            // wedged in the notch between the two Z ramps: drop it onto the lower ramp's upper third
+            const R1 = Z_RAMPS[1], d = 1.35;
+            p.set(R1.xh + R1.lx[0] * d, R1.yh + R1.lx[1] * d + 0.5, clamp(p.z, -1.6, 1.6));
+            v.set(R1.lx[0] * 2.6, R1.lx[1] * 2.6, 0);
+          } else { p.set(R.xl - R.lx[0] * 0.25, R.yl + 0.55, 0); v.set(R.lx[0] * 2.6, R.lx[1] * 2.6, 0); }
+          return;
+        }
         if (attempt >= 5 && bsp < 0.3) { p.set(R.cx + R.lx[0] * 1.4, R.cy + R.lx[1] * 1.4 + 0.45, (p.z > 0 ? 1 : -1) * 0.5); v.set(R.lx[0] * 2.4, R.lx[1] * 2.4, 0); }
         return;
       }
@@ -657,12 +687,17 @@ export function buildFunnelCourse({ layoutSeed = 0 } = {}) {
         v.x += (-dz / r) * 1.1 - (dx / r) * push;
         v.z += (dx / r) * 1.1 - (dz / r) * push;
         v.y -= 1.3;
-        if (attempt >= 3) { p.x = ARENA.cx + dx * 0.55; p.z = dz * 0.55; v.y -= 1.4; }
+        if (attempt >= 3) { p.set(ARENA.cx + jit(rng, 0.12), ARENA.throatY + 0.6, jit(rng, 0.12)); v.set(0, -1.5, 0); }
         return;
       }
-      if (p.y > ARENA.rimY + 0.1) {
-        // hopper / wheel exit zone: push toward the arena center
+      if (p.y > ARENA.rimY + 0.1 && p.y < WHEEL_CY + 1.15) {
+        // hopper / wheel exit zone: push toward the arena center; a marble wedged just outside
+        // the wheel ring (between the ring wall and the arena rim) is dropped at the arena throat
         v.x += (WHEEL_CX - p.x) * 0.8; v.y -= 1.0; v.z -= p.z * 0.8;
+        if (attempt >= 3) {
+          p.set(ARENA.cx + jit(rng, 0.12), ARENA.throatY + 0.6, jit(rng, 0.12));
+          v.set(0, -1.5, 0);
+        }
         return;
       }
       if (inFinal(p)) {

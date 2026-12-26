@@ -231,7 +231,7 @@ export function paddleWheelStage(host, {
   center, wallR = 1.62, hubR = 0.5, tipR = 1.48, depth = 1.7, arms = 5, speed = 0.75,
   entranceAngle = 135, entranceHalf = 26, exitAngle = 315, exitHalf = 26,
   color = STAGE_THEME.wheel.color, glow = STAGE_THEME.wheel.glow, wallThick = 0.16, segs = 40,
-  entryNeck = null,
+  thick = 0.08, entryNeck = null,
 }) {
   ensureHost(host);
   const [cx, cy, cz = 0] = center;
@@ -292,7 +292,6 @@ export function paddleWheelStage(host, {
   }
   // multi-shape rotor
   const shapes = [];
-  const thick = 0.1;
   for (let a = 0; a < arms; a++) {
     const ang = (a * 2 * Math.PI) / arms;
     const rm = (hubR + tipR) / 2, hl = (tipR - hubR) / 2;
